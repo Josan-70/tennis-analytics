@@ -224,7 +224,7 @@
         const PEAK_SETTLE_MS = 350;
         const maxDataPoints = 40;
 
-        let shotHistory = { speeds: [], spins: [] };
+        let shotHistory = { speeds: [], spins: [], times: [], types: [], dists: [] };
         let strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
         let isSwinging = false;
         let currentSwingPeak = null;
@@ -309,7 +309,7 @@
                 scales: {
                     x: {
                         display: true,
-                        ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 }
+                        ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 }
                     },
                     ySpeed: { type: 'linear', position: 'left', min: 0, max: 160, title: { display: true, text: 'km/h' } },
                     ySpin:  { type: 'linear', position: 'right', min: 0, max: 3500, grid: { drawOnChartArea: false }, title: { display: true, text: 'rpm' } }
@@ -333,9 +333,7 @@
             } else {
                 sleepOverlay.classList.remove('active');
                 sleepBtn.classList.remove('active');
-                if (!isHistoryView) {
-                    analyticsChart.update();
-                }
+                analyticsChart.update();
                 if ('wakeLock' in navigator && navigator.wakeLock && document.visibilityState === 'visible') {
                     try {
                         wakeLockSentinel = await navigator.wakeLock.request('screen');
@@ -492,6 +490,18 @@
             renderPastLogsList();
         });
 
+        function buildFallbackShotsFromHistory() {
+            const nowMs = Date.now();
+            return shotHistory.speeds.map((sp, idx) => ({
+                timeStr: shotHistory.times[idx] || formatJstTime(new Date(nowMs)),
+                timestamp: nowMs,
+                type: shotHistory.types[idx] || "FOREHAND",
+                speed: Number(sp).toFixed(1),
+                spin: Math.round(shotHistory.spins[idx] || 0),
+                dist: shotHistory.dists[idx] || "0.0"
+            }));
+        }
+
         // 🔴 記録開始 / 終了
         recBtn.addEventListener('click', () => {
             if (!isRecording) {
@@ -511,17 +521,24 @@
                 if (isSwinging && currentSwingPeak) {
                     finalizeCurrentPeak();
                 }
+
                 recBtn.textContent = "▶ 記録開始";
                 recBtn.className = "btn-rec-start";
                 recDot.style.display = "none";
-                chartTitle.textContent = `プレイログ結果（全 ${recordedShots.length} 打）`;
 
-                if (recordedShots.length > 0) {
-                    activeCsvShots = recordedShots.slice();
+                const finalShots = recordedShots.length > 0
+                    ? recordedShots.slice()
+                    : buildFallbackShotsFromHistory();
+
+                if (finalShots.length > 0) {
+                    activeCsvShots = finalShots;
                     setCsvButtonsEnabled(true);
                     saveCurrentSessionToPastLogs(activeCsvShots);
+                    chartTitle.textContent = `プレイログ結果（全 ${activeCsvShots.length} 打 / JST）`;
                     renderHistoryGraph(activeCsvShots);
                 } else {
+                    setCsvButtonsEnabled(false);
+                    chartTitle.textContent = "プレイログ結果（0 打）";
                     alert("記録中に打撃が検出されませんでした。");
                 }
             }
@@ -529,7 +546,12 @@
 
         // 🔄 リセット
         resetBtn.addEventListener('click', () => {
-            shotHistory = { speeds: [], spins: [] };
+            isRecording = false;
+            recBtn.textContent = "▶ 記録開始";
+            recBtn.className = "btn-rec-start";
+            recDot.style.display = "none";
+
+            shotHistory = { speeds: [], spins: [], times: [], types: [], dists: [] };
             strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
             recordedShots = [];
             activeCsvShots = [];
@@ -695,14 +717,14 @@
                 spinValEl.textContent = Math.round(spinRpm);
             }
 
-            // スイングピーク検出（連続ストリームでもピーク減衰または一定時間経過で確定）
+            // スイングピーク検出
             if (speedKmh >= SWING_THRESHOLD && (nowMs - lastImpactMs > 250)) {
                 if (!isSwinging || !currentSwingPeak) {
                     isSwinging = true;
-                    currentSwingPeak = { speed: speedKmh, spin: spinRpm, accelMag, ax, ay, az, gx, gy, gz, presetType };
+                    currentSwingPeak = { speed: speedKmh, spin: spinRpm, accelMag, ax, ay, az, gx, gy, gz, presetType, timeStr: jstNowStr, timestamp: nowMs };
                     lastPeakUpdateMs = nowMs;
                 } else if (speedKmh >= currentSwingPeak.speed) {
-                    currentSwingPeak = { speed: speedKmh, spin: spinRpm, accelMag, ax, ay, az, gx, gy, gz, presetType };
+                    currentSwingPeak = { speed: speedKmh, spin: spinRpm, accelMag, ax, ay, az, gx, gy, gz, presetType, timeStr: jstNowStr, timestamp: nowMs };
                     lastPeakUpdateMs = nowMs;
                 } else if (speedKmh < currentSwingPeak.speed * 0.65 || (nowMs - lastPeakUpdateMs) >= PEAK_SETTLE_MS) {
                     finalizeCurrentPeak();
@@ -750,17 +772,11 @@
         function processImpact(peak) {
             const headSpeed = peak.speed;
             const spinRpm = peak.spin;
+            const now = new Date(peak.timestamp || Date.now());
+            const jstTimeStr = peak.timeStr || formatJstTime(now);
 
             const stroke = detectStrokeType(peak);
             strokeCounts[stroke.code]++;
-
-            shotHistory.speeds.push(headSpeed);
-            shotHistory.spins.push(spinRpm);
-
-            const maxSpeed = Math.max(...shotHistory.speeds);
-            const aveSpeed = shotHistory.speeds.reduce((a, b) => a + b, 0) / shotHistory.speeds.length;
-            const maxSpin = Math.max(...shotHistory.spins);
-            const aveSpin = shotHistory.spins.reduce((a, b) => a + b, 0) / shotHistory.spins.length;
 
             const ballSpeedMps = (headSpeed * 1.35) / 3.6;
             const launchAngleRad = 11.0 * (Math.PI / 180.0);
@@ -784,6 +800,19 @@
                 }
             }
 
+            const distFixed = x.toFixed(1);
+
+            shotHistory.speeds.push(headSpeed);
+            shotHistory.spins.push(spinRpm);
+            shotHistory.times.push(jstTimeStr);
+            shotHistory.types.push(stroke.code);
+            shotHistory.dists.push(distFixed);
+
+            const maxSpeed = Math.max(...shotHistory.speeds);
+            const aveSpeed = shotHistory.speeds.reduce((a, b) => a + b, 0) / shotHistory.speeds.length;
+            const maxSpin = Math.max(...shotHistory.spins);
+            const aveSpin = shotHistory.spins.reduce((a, b) => a + b, 0) / shotHistory.spins.length;
+
             if (!isSleeping) {
                 strokeTypeBadge.textContent = stroke.label;
                 strokeTypeBadge.className = `stroke-badge ${stroke.class}`;
@@ -799,7 +828,7 @@
                 spinAveEl.textContent = Math.round(aveSpin);
                 shotCountEl.textContent = shotHistory.speeds.length;
 
-                distValEl.textContent = x.toFixed(1);
+                distValEl.textContent = distFixed;
                 netValEl.textContent = Math.max(0, netClearanceCm).toFixed(0);
 
                 if (netClearanceCm > 0 && x <= 23.77) {
@@ -812,34 +841,30 @@
             }
 
             if (isRecording) {
-                const now = new Date();
-                const jstTimeStr = formatJstTime(now);
                 recordedShots.push({
                     timeStr: jstTimeStr,
                     timestamp: now.getTime(),
                     type: stroke.code,
                     speed: headSpeed.toFixed(1),
                     spin: Math.round(spinRpm),
-                    dist: x.toFixed(1)
+                    dist: distFixed
                 });
             }
         }
 
         // 📈 記録・過去ログのタイムライン描画（横軸は実時刻 JST）
-        function renderHistoryGraph(shots = recordedShots) {
+        function renderHistoryGraph(shots = []) {
             isHistoryView = true;
-            analyticsChart.data.labels = shots.map(s => `${s.timeStr} (${s.type[0]})`);
-            analyticsChart.data.datasets[0].data = shots.map(s => s.speed);
-            analyticsChart.data.datasets[0].pointRadius = 5;
+            analyticsChart.data.labels = shots.map(s => s.timeStr);
+            analyticsChart.data.datasets[0].data = shots.map(s => Number(s.speed));
+            analyticsChart.data.datasets[0].pointRadius = 6;
             analyticsChart.data.datasets[0].showLine = true;
 
-            analyticsChart.data.datasets[1].data = shots.map(s => s.spin);
-            analyticsChart.data.datasets[1].pointRadius = 5;
+            analyticsChart.data.datasets[1].data = shots.map(s => Number(s.spin));
+            analyticsChart.data.datasets[1].pointRadius = 6;
             analyticsChart.data.datasets[1].showLine = true;
 
-            if (!isSleeping) {
-                analyticsChart.update();
-            }
+            analyticsChart.update();
         }
 
         // 🔄 リアルタイムグラフ描画モードに戻す
@@ -849,11 +874,11 @@
             analyticsChart.data.labels = [];
             analyticsChart.data.datasets[0].data = [];
             analyticsChart.data.datasets[0].pointRadius = 2;
+            analyticsChart.data.datasets[0].showLine = true;
             analyticsChart.data.datasets[1].data = [];
             analyticsChart.data.datasets[1].pointRadius = 2;
-            if (!isSleeping) {
-                analyticsChart.update();
-            }
+            analyticsChart.data.datasets[1].showLine = true;
+            analyticsChart.update();
         }
 
         // 初期起動
