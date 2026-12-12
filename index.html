@@ -220,13 +220,16 @@
         const cntSmashEl = document.getElementById('cntSmash');
 
         const RACQUET_LENGTH = 0.65;
-        const SWING_THRESHOLD = 10.0;
-        const maxDataPoints = 60;
+        const SWING_THRESHOLD = 15.0;
+        const PEAK_SETTLE_MS = 350;
+        const maxDataPoints = 40;
 
         let shotHistory = { speeds: [], spins: [] };
         let strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
         let isSwinging = false;
-        let currentSwingPeak = { speed: 0, spin: 0, accelMag: 0, ax: 0, ay: 0, az: 0, gx: 0, gy: 0, gz: 0, presetType: null };
+        let currentSwingPeak = null;
+        let lastPeakUpdateMs = 0;
+        let lastImpactMs = 0;
 
         let isRecording = false;
         let recordedShots = [];
@@ -289,21 +292,25 @@
             shareBtn.disabled = !enabled;
         }
 
-        // 📊 Chart.js 初期化
+        // 📊 Chart.js 初期化（JST時刻をX軸に表示）
         const ctx = document.getElementById('analyticsChart').getContext('2d');
         const analyticsChart = new Chart(ctx, {
             type: 'line',
             data: {
-                labels: Array(maxDataPoints).fill(''),
+                labels: [],
                 datasets: [
-                    { label: 'Speed (km/h)', borderColor: '#ff3e3e', backgroundColor: '#ff3e3e', data: [], fill: false, pointRadius: 0, yAxisID: 'ySpeed' },
-                    { label: 'Spin (rpm)', borderColor: '#28a745', backgroundColor: '#28a745', data: [], fill: false, pointRadius: 0, yAxisID: 'ySpin' }
+                    { label: 'Speed (km/h)', borderColor: '#ff3e3e', backgroundColor: '#ff3e3e', data: [], fill: false, pointRadius: 2, yAxisID: 'ySpeed' },
+                    { label: 'Spin (rpm)', borderColor: '#28a745', backgroundColor: '#28a745', data: [], fill: false, pointRadius: 2, yAxisID: 'ySpin' }
                 ]
             },
             options: {
                 responsive: true,
                 animation: false,
                 scales: {
+                    x: {
+                        display: true,
+                        ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 }
+                    },
                     ySpeed: { type: 'linear', position: 'left', min: 0, max: 160, title: { display: true, text: 'km/h' } },
                     ySpin:  { type: 'linear', position: 'right', min: 0, max: 3500, grid: { drawOnChartArea: false }, title: { display: true, text: 'rpm' } }
                 }
@@ -501,6 +508,9 @@
                 switchToRealtimeGraph();
             } else {
                 isRecording = false;
+                if (isSwinging && currentSwingPeak) {
+                    finalizeCurrentPeak();
+                }
                 recBtn.textContent = "▶ 記録開始";
                 recBtn.className = "btn-rec-start";
                 recDot.style.display = "none";
@@ -524,7 +534,9 @@
             recordedShots = [];
             activeCsvShots = [];
             isSwinging = false;
-            currentSwingPeak = { speed: 0, spin: 0, accelMag: 0, ax: 0, ay: 0, az: 0, gx: 0, gy: 0, gz: 0, presetType: null };
+            currentSwingPeak = null;
+            lastPeakUpdateMs = 0;
+            lastImpactMs = 0;
 
             speedMaxEl.textContent = '0.0';
             speedAveEl.textContent = '0.0';
@@ -615,8 +627,23 @@
             batteryStatusEl.textContent = pct <= 15 ? "低下" : "正常";
         }
 
+        function finalizeCurrentPeak() {
+            if (!currentSwingPeak || currentSwingPeak.speed <= 0) {
+                isSwinging = false;
+                currentSwingPeak = null;
+                return;
+            }
+            const peakToCommit = currentSwingPeak;
+            isSwinging = false;
+            currentSwingPeak = null;
+            lastImpactMs = Date.now();
+            processImpact(peakToCommit);
+        }
+
         // 📊 BLE受信データ解析（36バイト=9要素 / 24バイト=6要素 自動判別）
         function handleData(event) {
+            const nowMs = Date.now();
+            const jstNowStr = formatJstTime(new Date(nowMs));
             const value = event.target.value;
             const dataView = new DataView(value.buffer, value.byteOffset, value.byteLength);
 
@@ -627,7 +654,6 @@
             let presetType = null;
 
             if (dataView.byteLength >= 36) {
-                // XIAO計算済み9要素パケット（Float32 × 9 = 36 bytes）
                 accelMag = dataView.getFloat32(0, true);
                 speedKmh = dataView.getFloat32(4, true);
                 spinRpm  = dataView.getFloat32(8, true);
@@ -640,7 +666,6 @@
                 else if (accelMag > 5.0 && gz > 100) presetType = "SMASH";
                 else presetType = "FOREHAND";
             } else if (dataView.byteLength >= 24) {
-                // 生IMU6要素パケット（Float32 × 6 = 24 bytes）
                 ax = dataView.getFloat32(0, true);
                 ay = dataView.getFloat32(4, true);
                 az = dataView.getFloat32(8, true);
@@ -670,29 +695,33 @@
                 spinValEl.textContent = Math.round(spinRpm);
             }
 
-            // 36バイト（イベント通知型）で1打ごとに直接送られてくる場合にも対応
-            if (dataView.byteLength >= 36 && speedKmh >= SWING_THRESHOLD && accelMag > 0 && gx === 0 && gy === 0 && gz === 0) {
-                processImpact({ speed: speedKmh, spin: spinRpm, accelMag, ax, ay, az, gx, gy, gz, presetType });
-            } else {
-                // 連続ストリーム時のピーク検出
-                if (speedKmh >= SWING_THRESHOLD) {
+            // スイングピーク検出（連続ストリームでもピーク減衰または一定時間経過で確定）
+            if (speedKmh >= SWING_THRESHOLD && (nowMs - lastImpactMs > 250)) {
+                if (!isSwinging || !currentSwingPeak) {
                     isSwinging = true;
-                    if (speedKmh > currentSwingPeak.speed) {
-                        currentSwingPeak = { speed: speedKmh, spin: spinRpm, accelMag, ax, ay, az, gx, gy, gz, presetType };
-                    }
-                } else if (isSwinging && speedKmh < SWING_THRESHOLD * 0.6) {
-                    if (currentSwingPeak.speed > 0) {
-                        processImpact(currentSwingPeak);
-                    }
-                    isSwinging = false;
-                    currentSwingPeak = { speed: 0, spin: 0, accelMag: 0, ax: 0, ay: 0, az: 0, gx: 0, gy: 0, gz: 0, presetType: null };
+                    currentSwingPeak = { speed: speedKmh, spin: spinRpm, accelMag, ax, ay, az, gx, gy, gz, presetType };
+                    lastPeakUpdateMs = nowMs;
+                } else if (speedKmh >= currentSwingPeak.speed) {
+                    currentSwingPeak = { speed: speedKmh, spin: spinRpm, accelMag, ax, ay, az, gx, gy, gz, presetType };
+                    lastPeakUpdateMs = nowMs;
+                } else if (speedKmh < currentSwingPeak.speed * 0.65 || (nowMs - lastPeakUpdateMs) >= PEAK_SETTLE_MS) {
+                    finalizeCurrentPeak();
+                }
+            } else if (isSwinging && currentSwingPeak) {
+                if (speedKmh < SWING_THRESHOLD * 0.7 || (nowMs - lastPeakUpdateMs) >= PEAK_SETTLE_MS) {
+                    finalizeCurrentPeak();
                 }
             }
 
+            // リアルタイムグラフにJST時刻と値を追加
             if (!isHistoryView && !isSleeping) {
+                analyticsChart.data.labels.push(jstNowStr);
                 analyticsChart.data.datasets[0].data.push(speedKmh);
                 analyticsChart.data.datasets[1].data.push(spinRpm);
 
+                if (analyticsChart.data.labels.length > maxDataPoints) {
+                    analyticsChart.data.labels.shift();
+                }
                 analyticsChart.data.datasets.forEach(ds => {
                     if (ds.data.length > maxDataPoints) ds.data.shift();
                 });
@@ -817,11 +846,11 @@
         function switchToRealtimeGraph() {
             isHistoryView = false;
             chartTitle.textContent = "リアルタイム・スイング解析";
-            analyticsChart.data.labels = Array(maxDataPoints).fill('');
+            analyticsChart.data.labels = [];
             analyticsChart.data.datasets[0].data = [];
-            analyticsChart.data.datasets[0].pointRadius = 0;
+            analyticsChart.data.datasets[0].pointRadius = 2;
             analyticsChart.data.datasets[1].data = [];
-            analyticsChart.data.datasets[1].pointRadius = 0;
+            analyticsChart.data.datasets[1].pointRadius = 2;
             if (!isSleeping) {
                 analyticsChart.update();
             }
