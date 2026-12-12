@@ -1,149 +1,541 @@
-let bleDevice = null;
-let gattServer = null;
-let isRecording = false;
-let sessionShots = [];
-let autoReconnectTimer = null;
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>XIAO Tennis Analytics Pro</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#007bff">
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; text-align: center; margin: 15px; background: #eef2f5; }
+        h1 { color: #222; margin-bottom: 5px; }
+        .controls { margin-bottom: 15px; display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+        
+        button { padding: 10px 20px; font-size: 15px; font-weight: bold; cursor: pointer; color: white; border: none; border-radius: 8px; transition: 0.2s; }
+        button:disabled { background: #ccc !important; cursor: not-allowed; }
+        
+        .btn-connect { background: #007bff; }
+        .btn-reset { background: #6c757d; }
+        .btn-rec-start { background: #28a745; }
+        .btn-rec-stop { background: #dc3545; }
+        .btn-export { background: #17a2b8; }
 
-// BLE接続メイン処理
-async function connectBLE() {
-  try {
-    bleDevice = await navigator.bluetooth.requestDevice({
-      filters: [{ name: 'XIAO-Tennis' }],
-      optionalServices: [
-        '19b10000-e8f2-537e-4f6c-d104768a1214',
-        '0000180f-0000-1000-8000-00805f9b34fb'
-      ]
-    });
+        .grid-container { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; max-width: 950px; margin: 20px auto; }
+        .card { background: white; padding: 15px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); text-align: center; }
+        .card-title { font-size: 13px; color: #666; font-weight: bold; text-transform: uppercase; }
+        .card-main { font-size: 32px; font-weight: bold; color: #111; margin: 5px 0; }
+        .card-sub { font-size: 12px; color: #777; display: flex; justify-content: space-around; border-top: 1px solid #eee; margin-top: 8px; padding-top: 6px; }
+        
+        .speed-color { color: #ff3e3e; }
+        .spin-color { color: #28a745; }
+        .dist-color { color: #17a2b8; }
+        .net-color { color: #fd7e14; }
+        .battery-color { color: #007bff; }
 
-    // 切断イベントの監視登録（自動再接続のフック）
-    bleDevice.addEventListener('gattserverdisconnected', onDisconnected);
+        /* 種目バッジスタイル */
+        .stroke-badge { display: inline-block; padding: 3px 10px; border-radius: 6px; font-weight: bold; color: white; font-size: 14px; margin-top: 4px; }
+        .type-serve { background-color: #9c27b0; }
+        .type-smash { background-color: #e91e63; }
+        .type-forehand { background-color: #ff9800; }
+        .type-backhand { background-color: #2196f3; }
+        .type-unknown { background-color: #777; }
 
-    await startGattConnection();
-  } catch (error) {
-    console.error("BLE Connection Error:", error);
-  }
-}
+        .judgement { font-weight: bold; padding: 2px 8px; border-radius: 4px; color: white; font-size: 12px; }
+        .in-court { background-color: #28a745; }
+        .out-court { background-color: #dc3545; }
 
-// GATTサーバーへの接続処理
-async function startGattConnection() {
-  if (!bleDevice) return;
-  
-  updateStatus("接続中...");
-  gattServer = await bleDevice.gatt.connect();
+        .chart-container { max-width: 950px; margin: 15px auto; background: white; padding: 15px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); }
+        .rec-indicator { display: inline-block; width: 10px; height: 10px; background-color: #dc3545; border-radius: 50%; margin-right: 5px; animation: blink 1s infinite; }
+        @keyframes blink { 0% { opacity: 1; } 50% { opacity: 0.2; } 100% { opacity: 1; } }
+        canvas { max-height: 280px; }
+    </style>
+</head>
+<body>
 
-  // テニスデータサービス登録
-  const tennisService = await gattServer.getPrimaryService('19b10000-e8f2-537e-4f6c-d104768a1214');
-  const dataChar = await tennisService.getCharacteristic('19b10001-e8f2-537e-4f6c-d104768a1214');
-  await dataChar.startNotifications();
-  dataChar.addEventListener('characteristicvaluechanged', handleData);
+    <!-- 🔒 パスワード保護 ＆ PWA設定 -->
+    <script>
+        const SECRET_PASS = "tennis2026"; 
+        let userPass = sessionStorage.getItem("app_auth");
 
-  // バッテリーサービス登録
-  try {
-    const battService = await gattServer.getPrimaryService('0000180f-0000-1000-8000-00805f9b34fb');
-    const battChar = await battService.getCharacteristic('00002a19-0000-1000-8000-00805f9b34fb');
-    await battChar.startNotifications();
-    battChar.addEventListener('characteristicvaluechanged', handleBatteryData);
-  } catch(e) { console.log("Battery service skip"); }
+        if (userPass !== SECRET_PASS) {
+            userPass = prompt("【限定アクセス】パスワードを入力してください:");
+            if (userPass === SECRET_PASS) {
+                sessionStorage.setItem("app_auth", userPass);
+            } else {
+                alert("パスワードが違います。アクセスできません。");
+                document.body.innerHTML = "<div style='margin-top:100px;'><h2>🔒 パスワード保護されています</h2><p>正しいパスワードを入力して再読み込みしてください。</p></div>";
+                window.stop();
+            }
+        }
 
-  updateStatus("接続完了（計測中）");
-  if (autoReconnectTimer) clearInterval(autoReconnectTimer);
-}
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('./sw.js');
+        }
+    </script>
 
-// 【機能1】電波切断時の自動再接続処理
-function onDisconnected(event) {
-  updateStatus("⚠️ 電波切断：再接続を試みています...");
-  
-  // 3秒おきにバックグラウンドで自動再接続をリトライ
-  if (autoReconnectTimer) clearInterval(autoReconnectTimer);
-  autoReconnectTimer = setInterval(async () => {
-    if (bleDevice && !bleDevice.gatt.connected) {
-      try {
-        await startGattConnection();
-      } catch (err) {
-        console.log("再接続リトライ中...");
-      }
-    }
-  }, 3000);
-}
+    <h1>🎾 XIAO Tennis Analytics Pro</h1>
+    <p id="status">ステータス: 未接続</p>
 
-// 【機能2】データ解析とリアルタイム集計（MAX/AVE/内訳）
-function handleData(event) {
-  const value = event.target.value;
-  const dataView = new DataView(value.buffer);
+    <!-- 操作ボタンエリア -->
+    <div class="controls">
+        <button id="connectBtn" class="btn-connect">BLE 接続開始</button>
+        <button id="recBtn" class="btn-rec-start" disabled>▶ 記録開始</button>
+        <button id="exportBtn" class="btn-export" style="display: none;">📥 CSV出力</button>
+        <button id="resetBtn" class="btn-reset">統計リセット</button>
+    </div>
 
-  // Float32 × 9要素のデコード
-  const accelMag = dataView.getFloat32(0, true);
-  const speed    = dataView.getFloat32(4, true);
-  const spin     = dataView.getFloat32(8, true);
-  const gx       = dataView.getFloat32(24, true);
-  const gz       = dataView.getFloat32(32, true);
+    <div class="grid-container">
+        <!-- 🎯 ショット判定 ＆ ヘッドスピード -->
+        <div class="card">
+            <div class="card-title">種目 ＆ ヘッドスピード</div>
+            <div><span id="strokeTypeBadge" class="stroke-badge type-unknown">--</span></div>
+            <div class="card-main speed-color"><span id="speedVal">0.0</span><span style="font-size: 16px;"> km/h</span></div>
+            <div class="card-sub">
+                <span>MAX: <b id="speedMax">0.0</b></span>
+                <span>AVE: <b id="speedAve">0.0</b></span>
+            </div>
+        </div>
 
-  // ショット判別
-  let shotType = "FOREHAND";
-  if (gz > 150) shotType = "SERVE";
-  else if (gx < -100) shotType = "BACKHAND";
-  else if (accelMag > 5.0 && gz > 100) shotType = "SMASH";
+        <!-- 🌀 スピン量 -->
+        <div class="card">
+            <div class="card-title">スピン量 (rpm)</div>
+            <div class="card-main spin-color" id="spinVal">0</div>
+            <div class="card-sub">
+                <span>MAX: <b id="spinMax">0</b></span>
+                <span>AVE: <b id="spinAve">0</b></span>
+            </div>
+        </div>
 
-  const shotData = { speed: speed, spin: spin, type: shotType, accel: accelMag };
+        <!-- 📏 飛距離 ＆ 種目内訳 -->
+        <div class="card">
+            <div class="card-title">推定飛距離 ＆ 内訳</div>
+            <div class="card-main dist-color"><span id="distVal">0.0</span><span style="font-size: 16px;"> m</span></div>
+            <div class="card-sub" style="flex-direction: column; gap: 3px;">
+                <div>判定: <span id="courtJudge" class="judgement in-court">-</span> | 計 <b id="shotCount">0</b> 打</div>
+                <div style="font-size:11px; color:#555;">
+                    F:<b id="cntFore">0</b> B:<b id="cntBack">0</b> S:<b id="cntServe">0</b> Sm:<b id="cntSmash">0</b>
+                </div>
+            </div>
+        </div>
 
-  // パネルの即時表示更新
-  updateCurrentPanel(shotData);
+        <!-- 🕸️ ネットクリアランス -->
+        <div class="card">
+            <div class="card-title">ネット上通過高さ (cm)</div>
+            <div class="card-main net-color" id="netVal">0</div>
+            <div class="card-sub">
+                <span>ネット高: <b>91.4 cm</b></span>
+                <span>クリアランス</span>
+            </div>
+        </div>
 
-  // 記録中の場合、配列保持＆MAX/AVE/内訳の再計算を実行
-  if (isRecording) {
-    sessionShots.push(shotData);
-    calculateSessionStats(sessionShots);
-  }
-}
+        <!-- 🔋 バッテリー残量 -->
+        <div class="card">
+            <div class="card-title">バッテリー残量</div>
+            <div class="card-main battery-color"><span id="batteryVal">--</span><span style="font-size: 20px;">%</span></div>
+            <div class="card-sub">
+                <span>状態: <b id="batteryStatus">未接続</b></span>
+            </div>
+        </div>
+    </div>
 
-// バッテリーデータ解析 (mV ➔ %)
-function handleBatteryData(event) {
-  const mv = event.target.value.getUint16(0, true);
-  
-  // 4200mV (100%) ~ 3300mV (0%) 計算
-  let pct = Math.round(((mv - 3300) / (4200 - 3300)) * 100);
-  if (pct > 100) pct = 100;
-  if (pct < 0) pct = 0;
+    <!-- 📊 リアルタイム＆ショット履歴グラフ -->
+    <div class="chart-container">
+        <h3>📈 <span id="recDot" style="display:none;" class="rec-indicator"></span><span id="chartTitle">リアルタイム・スイング解析</span></h3>
+        <canvas id="analyticsChart"></canvas>
+    </div>
 
-  document.getElementById('batt-mv').textContent = mv;
-  document.getElementById('batt-pct').textContent = pct + "%";
-}
+    <script>
+        const SERVICE_UUID = '19b10000-e8f2-537e-4f6c-d104768a1214';
+        const CHARACTERISTIC_UUID = '19b10001-e8f2-537e-4f6c-d104768a1214';
+        
+        const BATTERY_SERVICE_UUID = '0000180f-0000-1000-8000-00805f9b34fb';
+        const BATTERY_LEVEL_UUID   = '00002a19-0000-1000-8000-00805f9b34fb';
 
-// 集計ロジック（MAX / AVE / F,B,S,Sm）
-function calculateSessionStats(shots) {
-  if (shots.length === 0) return;
+        const connectBtn = document.getElementById('connectBtn');
+        const recBtn = document.getElementById('recBtn');
+        const exportBtn = document.getElementById('exportBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const statusText = document.getElementById('status');
+        const chartTitle = document.getElementById('chartTitle');
+        const recDot = document.getElementById('recDot');
 
-  let maxSpeed = 0, sumSpeed = 0;
-  let maxSpin = 0, sumSpin = 0;
-  let counts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
+        const strokeTypeBadge = document.getElementById('strokeTypeBadge');
+        const batteryValEl = document.getElementById('batteryVal');
+        const batteryStatusEl = document.getElementById('batteryStatus');
+        const speedValEl = document.getElementById('speedVal');
+        const speedMaxEl = document.getElementById('speedMax');
+        const speedAveEl = document.getElementById('speedAve');
+        const spinValEl = document.getElementById('spinVal');
+        const spinMaxEl = document.getElementById('spinMax');
+        const spinAveEl = document.getElementById('spinAve');
+        const distValEl = document.getElementById('distVal');
+        const netValEl = document.getElementById('netVal');
+        const courtJudgeEl = document.getElementById('courtJudge');
+        const shotCountEl = document.getElementById('shotCount');
 
-  shots.forEach(s => {
-    if (s.speed > maxSpeed) maxSpeed = s.speed;
-    sumSpeed += s.speed;
+        const cntForeEl = document.getElementById('cntFore');
+        const cntBackEl = document.getElementById('cntBack');
+        const cntServeEl = document.getElementById('cntServe');
+        const cntSmashEl = document.getElementById('cntSmash');
 
-    if (s.spin > maxSpin) maxSpin = s.spin;
-    sumSpin += s.spin;
+        const RACQUET_LENGTH = 0.65;
+        const SWING_THRESHOLD = 12.0;
 
-    if (counts[s.type] !== undefined) counts[s.type]++;
-  });
+        let shotHistory = { speeds: [], spins: [] };
+        let strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
 
-  // HTML要素への反映
-  document.getElementById('speed-max').textContent = maxSpeed.toFixed(1);
-  document.getElementById('speed-ave').textContent = (sumSpeed / shots.length).toFixed(1);
-  document.getElementById('spin-max').textContent = Math.round(maxSpin);
-  document.getElementById('spin-ave').textContent = Math.round(sumSpin);
+        let isSwinging = false;
+        let currentSwingPeak = { speed: 0, spin: 0, ax: 0, ay: 0, az: 0, gx: 0, gy: 0, gz: 0 };
 
-  document.getElementById('count-f').textContent = counts.FOREHAND;
-  document.getElementById('count-b').textContent = counts.BACKHAND;
-  document.getElementById('count-s').textContent = counts.SERVE;
-  document.getElementById('count-sm').textContent = counts.SMASH;
-  document.getElementById('total-count').textContent = shots.length;
-}
+        // ⏱️ ログ記録用変数
+        let isRecording = false;
+        let recStartTime = null;
+        let recordedShots = []; 
 
-// 記録ボタン切替処理
-function toggleRecord() {
-  isRecording = !isRecording;
-  if (isRecording) {
-    sessionShots = []; // 新規セッション開始でリセット
-  }
-}
+        // 📊 Chart.js 設定
+        const ctx = document.getElementById('analyticsChart').getContext('2d');
+        const maxDataPoints = 60;
+        let isHistoryView = false;
+
+        const analyticsChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: Array(maxDataPoints).fill(''),
+                datasets: [
+                    { label: 'Speed (km/h)', borderColor: '#ff3e3e', backgroundColor: '#ff3e3e', data: [], fill: false, pointRadius: 0, yAxisID: 'ySpeed' },
+                    { label: 'Spin (rpm)', borderColor: '#28a745', backgroundColor: '#28a745', data: [], fill: false, pointRadius: 0, yAxisID: 'ySpin' }
+                ]
+            },
+            options: {
+                responsive: true,
+                animation: false,
+                scales: {
+                    ySpeed: { type: 'linear', position: 'left', min: 0, max: 160, title: { display: true, text: 'km/h' } },
+                    ySpin:  { type: 'linear', position: 'right', min: 0, max: 3500, grid: { drawOnChartArea: false }, title: { display: true, text: 'rpm' } }
+                }
+            }
+        });
+
+        // 🔴 記録開始 / 終了ボタンの処理
+        recBtn.addEventListener('click', () => {
+            if (!isRecording) {
+                isRecording = true;
+                recStartTime = new Date();
+                recordedShots = [];
+                
+                recBtn.innerText = "⏹ 記録終了";
+                recBtn.className = "btn-rec-stop";
+                exportBtn.style.display = "none";
+                recDot.style.display = "inline-block";
+                chartTitle.innerText = "プレイログ記録中...";
+
+                switchToRealtimeGraph();
+            } else {
+                isRecording = false;
+                recBtn.innerText = "▶ 記録開始";
+                recBtn.className = "btn-rec-start";
+                recDot.style.display = "none";
+                chartTitle.innerText = `プレイログ結果（全 ${recordedShots.length} 打）`;
+
+                if (recordedShots.length > 0) {
+                    exportBtn.style.display = "inline-block";
+                    renderHistoryGraph();
+                } else {
+                    alert("記録中に打撃が検出されませんでした。");
+                }
+            }
+        });
+
+        // 📥 CSV出力処理（種目列を追加）
+        exportBtn.addEventListener('click', () => {
+            if (recordedShots.length === 0) return;
+
+            let csvContent = "data:text/csv;charset=utf-8,No,経過時間,刻刻,種別,ヘッドスピード(km/h),スピン量(rpm),推定飛距離(m)\n";
+            recordedShots.forEach((s, idx) => {
+                csvContent += `${idx + 1},${s.elapsedStr},${s.timeStr},${s.type},${s.speed},${s.spin},${s.dist}\n`;
+            });
+
+            const encodedUri = encodeURI(csvContent);
+            const link = document.createElement("a");
+            link.setAttribute("href", encodedUri);
+            link.setAttribute("download", `tennis_log_${new Date().toISOString().slice(0,10)}.csv`);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        });
+
+        resetBtn.addEventListener('click', () => {
+            shotHistory = { speeds: [], spins: [] };
+            strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
+            recordedShots = [];
+            
+            speedMaxEl.innerText = '0.0';
+            speedAveEl.innerText = '0.0';
+            spinMaxEl.innerText = '0';
+            spinAveEl.innerText = '0';
+            shotCountEl.innerText = '0';
+            distValEl.innerText = '0.0';
+            netValEl.innerText = '0';
+            courtJudgeEl.innerText = '-';
+            courtJudgeEl.className = 'judgement in-court';
+            
+            cntForeEl.innerText = '0';
+            cntBackEl.innerText = '0';
+            cntServeEl.innerText = '0';
+            cntSmashEl.innerText = '0';
+            
+            strokeTypeBadge.innerText = '--';
+            strokeTypeBadge.className = 'stroke-badge type-unknown';
+
+            exportBtn.style.display = "none";
+            switchToRealtimeGraph();
+        });
+
+        connectBtn.addEventListener('click', async () => {
+            if (!navigator.bluetooth) {
+                alert("Web Bluetooth APIに対応していません。");
+                return;
+            }
+
+            try {
+                statusText.innerText = "デバイスを検索中...";
+                const device = await navigator.bluetooth.requestDevice({
+                    acceptAllDevices: true,
+                    optionalServices: [SERVICE_UUID, BATTERY_SERVICE_UUID]
+                });
+
+                statusText.innerText = "接続中...";
+                const server = await device.gatt.connect();
+
+                const service = await server.getPrimaryService(SERVICE_UUID);
+                const characteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
+
+                await characteristic.startNotifications();
+                characteristic.addEventListener('characteristicvaluechanged', handleData);
+
+                try {
+                    const batteryService = await server.getPrimaryService(BATTERY_SERVICE_UUID);
+                    const batteryChar = await batteryService.getCharacteristic(BATTERY_LEVEL_UUID);
+                    
+                    const initialValue = await batteryChar.readValue();
+                    updateBatteryUI(initialValue.getUint8(0));
+
+                    await batteryChar.startNotifications();
+                    batteryChar.addEventListener('characteristicvaluechanged', (e) => {
+                        const level = e.target.value.getUint8(0);
+                        updateBatteryUI(level);
+                    });
+                } catch (battErr) {
+                    console.warn("バッテリー取得失敗:", battErr);
+                    batteryStatusEl.innerText = "未対応";
+                }
+
+                statusText.innerText = "ステータス: 接続完了（テニス計測中）";
+                connectBtn.disabled = true;
+                recBtn.disabled = false;
+            } catch (error) {
+                console.error("BLE Error:", error);
+                let errMsg = error && error.message ? error.message : String(error);
+                statusText.innerText = "エラー: " + errMsg;
+            }
+        });
+
+        function updateBatteryUI(level) {
+            batteryValEl.innerText = level;
+            batteryStatusEl.innerText = "正常";
+        }
+
+        function handleData(event) {
+            const value = event.target.value;
+            const floats = new Float32Array(value.buffer);
+
+            const ax = floats[0], ay = floats[1], az = floats[2];
+            const gx = floats[3], gy = floats[4], gz = floats[5];
+
+            // 1. ヘッドスピード（km/h）計算
+            const gyroTotalDeg = Math.sqrt(gx * gx + gy * gy + gz * gz);
+            const gyroSpeedKmh = (RACQUET_LENGTH * (gyroTotalDeg * Math.PI / 180.0)) * 3.6;
+            const speedKmh = gyroSpeedKmh * 1.15;
+
+            // 2. スピン量計算
+            const mainSpinDps = Math.max(Math.abs(gx), Math.abs(gy), Math.abs(gz));
+            let spinRpm = 0;
+
+            if (speedKmh > 10.0) {
+                const speedComponent = speedKmh * 22.0; 
+                const spinRatio = (mainSpinDps / 2000.0);
+                spinRpm = speedComponent * (0.6 + spinRatio * 0.7);
+            } else {
+                spinRpm = (mainSpinDps / 6.0) * 2.8;
+            }
+
+            // リアルタイム表示更新
+            speedValEl.innerText = speedKmh.toFixed(1);
+            spinValEl.innerText = Math.round(spinRpm);
+
+            // 🎯 スイング判定 ＆ ピーク検出（IMUセンサー値も記録）
+            if (speedKmh > SWING_THRESHOLD) {
+                isSwinging = true;
+                if (speedKmh > currentSwingPeak.speed) {
+                    currentSwingPeak = { speed: speedKmh, spin: spinRpm, ax, ay, az, gx, gy, gz };
+                }
+            } else if (isSwinging && speedKmh < SWING_THRESHOLD * 0.6) {
+                if (currentSwingPeak.speed > 0) {
+                    processImpact(currentSwingPeak);
+                }
+                isSwinging = false;
+                currentSwingPeak = { speed: 0, spin: 0, ax: 0, ay: 0, az: 0, gx: 0, gy: 0, gz: 0 };
+            }
+
+            // リアルタイムグラフの更新
+            if (!isHistoryView) {
+                analyticsChart.data.datasets[0].data.push(speedKmh);
+                analyticsChart.data.datasets[1].data.push(spinRpm);
+
+                analyticsChart.data.datasets.forEach(ds => {
+                    if (ds.data.length > maxDataPoints) ds.data.shift();
+                });
+                analyticsChart.update();
+            }
+        }
+
+        // 🎾 ショット種目の自動判定アルゴリズム
+        function detectStrokeType(peak) {
+            // 頭上打点判定（頭の上にラケットを掲げると重力加速度 az または ay が反転）
+            const isOverhead = (peak.az < -0.3 || peak.ay > 0.6);
+
+            if (isOverhead) {
+                // スピードとスピンの勢いでサーブとスマッシュを振り分け
+                if (peak.speed > 55.0) {
+                    return { code: "SERVE", label: "サーブ 🎾", class: "type-serve" };
+                } else {
+                    return { code: "SMASH", label: "スマッシュ 💥", class: "type-smash" };
+                }
+            } else {
+                // 身体の回転・旋回方向（gz）でフォア/バックを判定
+                if (peak.gz >= 0) {
+                    return { code: "FOREHAND", label: "フォア 🔴", class: "type-forehand" };
+                } else {
+                    return { code: "BACKHAND", label: "バック 🔵", class: "type-backhand" };
+                }
+            }
+        }
+
+        function processImpact(peak) {
+            const headSpeed = peak.speed;
+            const spinRpm = peak.spin;
+
+            // 1. 種目の自動判定
+            const stroke = detectStrokeType(peak);
+            strokeCounts[stroke.code]++;
+
+            // UI更新: バッジ表示
+            strokeTypeBadge.innerText = stroke.label;
+            strokeTypeBadge.className = `stroke-badge ${stroke.class}`;
+
+            // 内訳カウント更新
+            cntForeEl.innerText = strokeCounts.FOREHAND;
+            cntBackEl.innerText = strokeCounts.BACKHAND;
+            cntServeEl.innerText = strokeCounts.SERVE;
+            cntSmashEl.innerText = strokeCounts.SMASH;
+
+            // 統計計算
+            shotHistory.speeds.push(headSpeed);
+            shotHistory.spins.push(spinRpm);
+
+            const maxSpeed = Math.max(...shotHistory.speeds);
+            const aveSpeed = shotHistory.speeds.reduce((a,b)=>a+b,0) / shotHistory.speeds.length;
+            const maxSpin = Math.max(...shotHistory.spins);
+            const aveSpin = shotHistory.spins.reduce((a,b)=>a+b,0) / shotHistory.spins.length;
+
+            speedMaxEl.innerText = maxSpeed.toFixed(1);
+            speedAveEl.innerText = aveSpeed.toFixed(1);
+            spinMaxEl.innerText = Math.round(maxSpin);
+            spinAveEl.innerText = Math.round(aveSpin);
+            shotCountEl.innerText = shotHistory.speeds.length;
+
+            // 弾道演算
+            const ballSpeedMps = (headSpeed * 1.35) / 3.6;
+            const launchAngleRad = 11.0 * (Math.PI / 180.0);
+            const g = 9.81;
+            const magnusAcc = (spinRpm / 1000.0) * 2.2; 
+
+            let vx = ballSpeedMps * Math.cos(launchAngleRad);
+            let vy = ballSpeedMps * Math.sin(launchAngleRad);
+            let x = 0, y = 1.0, dt = 0.01;
+            let netClearanceCm = 0, netPassed = false;
+
+            while (y > 0 && x < 35) {
+                x += vx * dt;
+                y += vy * dt;
+                vy -= (g + magnusAcc) * dt;
+                vx -= (0.005 * vx * vx) * dt;
+
+                if (!netPassed && x >= 11.89) {
+                    netClearanceCm = (y - 0.914) * 100;
+                    netPassed = true;
+                }
+            }
+
+            distValEl.innerText = x.toFixed(1);
+            netValEl.innerText = Math.max(0, netClearanceCm).toFixed(0);
+
+            if (netClearanceCm > 0 && x <= 23.77) {
+                courtJudgeEl.innerText = "IN";
+                courtJudgeEl.className = "judgement in-court";
+            } else {
+                courtJudgeEl.innerText = "OUT";
+                courtJudgeEl.className = "judgement out-court";
+            }
+
+            // 🔴 ログ記録中であればデータ蓄積
+            if (isRecording && recStartTime) {
+                const now = new Date();
+                const elapsedMs = now - recStartTime;
+                const elapsedMin = Math.floor(elapsedMs / 60000);
+                const elapsedSec = Math.floor((elapsedMs % 60000) / 1000);
+                const elapsedStr = `${elapsedMin.toString().padStart(2, '0')}:${elapsedSec.toString().padStart(2, '0')}`;
+                
+                recordedShots.push({
+                    elapsedStr: elapsedStr,
+                    elapsedSec: Math.round(elapsedMs / 1000),
+                    timeStr: now.toLocaleTimeString(),
+                    type: stroke.code,
+                    speed: headSpeed.toFixed(1),
+                    spin: Math.round(spinRpm),
+                    dist: x.toFixed(1)
+                });
+            }
+        }
+
+        // 📈 記録したショットのタイムライン描画
+        function renderHistoryGraph() {
+            isHistoryView = true;
+            
+            analyticsChart.data.labels = recordedShots.map(s => `${s.elapsedStr} (${s.type[0]})`);
+            analyticsChart.data.datasets[0].data = recordedShots.map(s => s.speed);
+            analyticsChart.data.datasets[0].pointRadius = 5;
+            analyticsChart.data.datasets[0].showLine = true;
+
+            analyticsChart.data.datasets[1].data = recordedShots.map(s => s.spin);
+            analyticsChart.data.datasets[1].pointRadius = 5;
+            analyticsChart.data.datasets[1].showLine = true;
+
+            analyticsChart.update();
+        }
+
+        // 🔄 リアルタイムグラフ描画モードに戻す
+        function switchToRealtimeGraph() {
+            isHistoryView = false;
+            chartTitle.innerText = "リアルタイム・スイング解析";
+            analyticsChart.data.labels = Array(maxDataPoints).fill('');
+            analyticsChart.data.datasets[0].data = [];
+            analyticsChart.data.datasets[0].pointRadius = 0;
+            analyticsChart.data.datasets[1].data = [];
+            analyticsChart.data.datasets[1].pointRadius = 0;
+            analyticsChart.update();
+        }
+    </script>
+</body>
+</html>
