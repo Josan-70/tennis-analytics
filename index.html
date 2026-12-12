@@ -13,7 +13,7 @@
         .controls { margin-bottom: 15px; display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
 
         button { padding: 10px 18px; font-size: 14px; font-weight: bold; cursor: pointer; color: white; border: none; border-radius: 8px; transition: 0.2s; }
-        button:disabled { background: #ccc !important; cursor: not-allowed; }
+        button:disabled { background: #ccc !important; color: #fff !important; cursor: not-allowed; }
 
         .btn-connect { background: #007bff; }
         .btn-reset { background: #6c757d; }
@@ -96,10 +96,10 @@
         <div class="controls">
             <button id="connectBtn" class="btn-connect">BLE 接続開始</button>
             <button id="recBtn" class="btn-rec-start" disabled>▶ 記録開始</button>
-            <button id="exportBtn" class="btn-export" style="display: none;">📥 CSV出力</button>
-            <button id="shareBtn" class="btn-share" style="display: none;">📤 CSV共有</button>
+            <button id="exportBtn" class="btn-export" disabled>📥 CSV出力</button>
+            <button id="shareBtn" class="btn-share" disabled>📤 CSV共有</button>
             <button id="sleepBtn" class="btn-sleep">💤 休眠</button>
-            <button id="resetBtn" class="btn-reset">統計リセット</button>
+            <button id="resetBtn" class="btn-reset">リセット</button>
         </div>
 
         <div class="grid-container">
@@ -151,6 +151,7 @@
                 <div class="card-title">バッテリー残量</div>
                 <div class="card-main battery-color"><span id="batteryVal">--</span><span style="font-size: 20px;">%</span></div>
                 <div class="card-sub">
+                    <span>電圧: <b id="batteryMv">--</b> mV</span>
                     <span>状態: <b id="batteryStatus">未接続</b></span>
                 </div>
             </div>
@@ -200,6 +201,7 @@
 
         const strokeTypeBadge = document.getElementById('strokeTypeBadge');
         const batteryValEl = document.getElementById('batteryVal');
+        const batteryMvEl = document.getElementById('batteryMv');
         const batteryStatusEl = document.getElementById('batteryStatus');
         const speedValEl = document.getElementById('speedVal');
         const speedMaxEl = document.getElementById('speedMax');
@@ -218,13 +220,13 @@
         const cntSmashEl = document.getElementById('cntSmash');
 
         const RACQUET_LENGTH = 0.65;
-        const SWING_THRESHOLD = 12.0;
+        const SWING_THRESHOLD = 10.0;
         const maxDataPoints = 60;
 
         let shotHistory = { speeds: [], spins: [] };
         let strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
         let isSwinging = false;
-        let currentSwingPeak = { speed: 0, spin: 0, ax: 0, ay: 0, az: 0, gx: 0, gy: 0, gz: 0 };
+        let currentSwingPeak = { speed: 0, spin: 0, accelMag: 0, ax: 0, ay: 0, az: 0, gx: 0, gy: 0, gz: 0, presetType: null };
 
         let isRecording = false;
         let recordedShots = [];
@@ -258,7 +260,7 @@
             return `${y}-${m}-${d}`;
         }
 
-        // 🔒 パスワード認証（エラーで止まらない安全版）
+        // 🔒 パスワード認証
         function checkPassword() {
             try {
                 const saved = sessionStorage.getItem("app_auth");
@@ -276,11 +278,15 @@
             }
         }
 
-        // Service Worker 安全登録
         function registerServiceWorkerSafely() {
             if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
                 navigator.serviceWorker.register('./sw.js').catch(() => {});
             }
+        }
+
+        function setCsvButtonsEnabled(enabled) {
+            exportBtn.disabled = !enabled;
+            shareBtn.disabled = !enabled;
         }
 
         // 📊 Chart.js 初期化
@@ -364,7 +370,7 @@
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         });
 
-        // 📤 CSV共有（Web Share API 対応時はファイル共有、非対応時はクリップボードコピー）
+        // 📤 CSV共有
         shareBtn.addEventListener('click', async () => {
             if (!activeCsvShots || activeCsvShots.length === 0) return;
             const csvText = buildCsvString(activeCsvShots);
@@ -451,8 +457,7 @@
                 viewBtn.textContent = '表示・CSV';
                 viewBtn.addEventListener('click', () => {
                     activeCsvShots = log.shots;
-                    exportBtn.style.display = 'inline-block';
-                    shareBtn.style.display = 'inline-block';
+                    setCsvButtonsEnabled(true);
                     chartTitle.textContent = `過去ログ（${log.dateStr} ${log.startTime}〜${log.endTime} / 全${log.count}打）`;
                     renderHistoryGraph(log.shots);
                 });
@@ -486,11 +491,10 @@
                 isRecording = true;
                 recordedShots = [];
                 activeCsvShots = [];
+                setCsvButtonsEnabled(false);
 
                 recBtn.textContent = "⏹ 記録終了";
                 recBtn.className = "btn-rec-stop";
-                exportBtn.style.display = "none";
-                shareBtn.style.display = "none";
                 recDot.style.display = "inline-block";
                 chartTitle.textContent = "プレイログ記録中（JST）...";
 
@@ -504,8 +508,7 @@
 
                 if (recordedShots.length > 0) {
                     activeCsvShots = recordedShots.slice();
-                    exportBtn.style.display = "inline-block";
-                    shareBtn.style.display = "inline-block";
+                    setCsvButtonsEnabled(true);
                     saveCurrentSessionToPastLogs(activeCsvShots);
                     renderHistoryGraph(activeCsvShots);
                 } else {
@@ -514,12 +517,14 @@
             }
         });
 
-        // 🔄 統計リセット
+        // 🔄 リセット
         resetBtn.addEventListener('click', () => {
             shotHistory = { speeds: [], spins: [] };
             strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
             recordedShots = [];
             activeCsvShots = [];
+            isSwinging = false;
+            currentSwingPeak = { speed: 0, spin: 0, accelMag: 0, ax: 0, ay: 0, az: 0, gx: 0, gy: 0, gz: 0, presetType: null };
 
             speedMaxEl.textContent = '0.0';
             speedAveEl.textContent = '0.0';
@@ -539,8 +544,7 @@
             strokeTypeBadge.textContent = '--';
             strokeTypeBadge.className = 'stroke-badge type-unknown';
 
-            exportBtn.style.display = "none";
-            shareBtn.style.display = "none";
+            setCsvButtonsEnabled(false);
             switchToRealtimeGraph();
         });
 
@@ -572,11 +576,11 @@
                     const batteryChar = await batteryService.getCharacteristic(BATTERY_LEVEL_UUID);
 
                     const initialValue = await batteryChar.readValue();
-                    updateBatteryUI(initialValue.getUint8(0));
+                    updateBatteryFromDataView(initialValue);
 
                     await batteryChar.startNotifications();
                     batteryChar.addEventListener('characteristicvaluechanged', (e) => {
-                        updateBatteryUI(e.target.value.getUint8(0));
+                        updateBatteryFromDataView(e.target.value);
                     });
                 } catch (battErr) {
                     batteryStatusEl.textContent = "未対応";
@@ -591,49 +595,98 @@
             }
         });
 
-        function updateBatteryUI(level) {
-            batteryValEl.textContent = level;
-            batteryStatusEl.textContent = "正常";
+        // 🔋 バッテリー解析（mV 2バイト / % 1バイト 両対応）
+        function updateBatteryFromDataView(dataView) {
+            if (!dataView) return;
+            let pct = 0;
+            let mvText = "--";
+
+            if (dataView.byteLength >= 2) {
+                const mv = dataView.getUint16(0, true);
+                mvText = String(mv);
+                pct = Math.round(((mv - 3300) / (4200 - 3300)) * 100);
+            } else if (dataView.byteLength === 1) {
+                pct = dataView.getUint8(0);
+            }
+
+            pct = Math.max(0, Math.min(100, pct));
+            batteryValEl.textContent = pct;
+            batteryMvEl.textContent = mvText;
+            batteryStatusEl.textContent = pct <= 15 ? "低下" : "正常";
         }
 
+        // 📊 BLE受信データ解析（36バイト=9要素 / 24バイト=6要素 自動判別）
         function handleData(event) {
             const value = event.target.value;
-            const floats = new Float32Array(value.buffer);
+            const dataView = new DataView(value.buffer, value.byteOffset, value.byteLength);
 
-            const ax = floats[0] || 0, ay = floats[1] || 0, az = floats[2] || 0;
-            const gx = floats[3] || 0, gy = floats[4] || 0, gz = floats[5] || 0;
-
-            const gyroTotalDeg = Math.sqrt(gx * gx + gy * gy + gz * gz);
-            const gyroSpeedKmh = (RACQUET_LENGTH * (gyroTotalDeg * Math.PI / 180.0)) * 3.6;
-            const speedKmh = gyroSpeedKmh * 1.15;
-
-            const mainSpinDps = Math.max(Math.abs(gx), Math.abs(gy), Math.abs(gz));
+            let speedKmh = 0;
             let spinRpm = 0;
+            let accelMag = 0;
+            let ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
+            let presetType = null;
 
-            if (speedKmh > 10.0) {
-                const speedComponent = speedKmh * 22.0;
-                const spinRatio = mainSpinDps / 2000.0;
-                spinRpm = speedComponent * (0.6 + spinRatio * 0.7);
-            } else {
-                spinRpm = (mainSpinDps / 6.0) * 2.8;
+            if (dataView.byteLength >= 36) {
+                // XIAO計算済み9要素パケット（Float32 × 9 = 36 bytes）
+                accelMag = dataView.getFloat32(0, true);
+                speedKmh = dataView.getFloat32(4, true);
+                spinRpm  = dataView.getFloat32(8, true);
+                gx       = dataView.getFloat32(24, true);
+                gy       = dataView.getFloat32(28, true);
+                gz       = dataView.getFloat32(32, true);
+
+                if (gz > 150) presetType = "SERVE";
+                else if (gx < -100) presetType = "BACKHAND";
+                else if (accelMag > 5.0 && gz > 100) presetType = "SMASH";
+                else presetType = "FOREHAND";
+            } else if (dataView.byteLength >= 24) {
+                // 生IMU6要素パケット（Float32 × 6 = 24 bytes）
+                ax = dataView.getFloat32(0, true);
+                ay = dataView.getFloat32(4, true);
+                az = dataView.getFloat32(8, true);
+                gx = dataView.getFloat32(12, true);
+                gy = dataView.getFloat32(16, true);
+                gz = dataView.getFloat32(20, true);
+
+                const gyroTotalDeg = Math.sqrt(gx * gx + gy * gy + gz * gz);
+                const gyroSpeedKmh = (RACQUET_LENGTH * (gyroTotalDeg * Math.PI / 180.0)) * 3.6;
+                speedKmh = gyroSpeedKmh * 1.15;
+
+                const mainSpinDps = Math.max(Math.abs(gx), Math.abs(gy), Math.abs(gz));
+                if (speedKmh > 10.0) {
+                    const speedComponent = speedKmh * 22.0;
+                    const spinRatio = mainSpinDps / 2000.0;
+                    spinRpm = speedComponent * (0.6 + spinRatio * 0.7);
+                } else {
+                    spinRpm = (mainSpinDps / 6.0) * 2.8;
+                }
             }
+
+            if (!Number.isFinite(speedKmh) || speedKmh < 0) speedKmh = 0;
+            if (!Number.isFinite(spinRpm) || spinRpm < 0) spinRpm = 0;
 
             if (!isSleeping) {
                 speedValEl.textContent = speedKmh.toFixed(1);
                 spinValEl.textContent = Math.round(spinRpm);
             }
 
-            if (speedKmh > SWING_THRESHOLD) {
-                isSwinging = true;
-                if (speedKmh > currentSwingPeak.speed) {
-                    currentSwingPeak = { speed: speedKmh, spin: spinRpm, ax, ay, az, gx, gy, gz };
+            // 36バイト（イベント通知型）で1打ごとに直接送られてくる場合にも対応
+            if (dataView.byteLength >= 36 && speedKmh >= SWING_THRESHOLD && accelMag > 0 && gx === 0 && gy === 0 && gz === 0) {
+                processImpact({ speed: speedKmh, spin: spinRpm, accelMag, ax, ay, az, gx, gy, gz, presetType });
+            } else {
+                // 連続ストリーム時のピーク検出
+                if (speedKmh >= SWING_THRESHOLD) {
+                    isSwinging = true;
+                    if (speedKmh > currentSwingPeak.speed) {
+                        currentSwingPeak = { speed: speedKmh, spin: spinRpm, accelMag, ax, ay, az, gx, gy, gz, presetType };
+                    }
+                } else if (isSwinging && speedKmh < SWING_THRESHOLD * 0.6) {
+                    if (currentSwingPeak.speed > 0) {
+                        processImpact(currentSwingPeak);
+                    }
+                    isSwinging = false;
+                    currentSwingPeak = { speed: 0, spin: 0, accelMag: 0, ax: 0, ay: 0, az: 0, gx: 0, gy: 0, gz: 0, presetType: null };
                 }
-            } else if (isSwinging && speedKmh < SWING_THRESHOLD * 0.6) {
-                if (currentSwingPeak.speed > 0) {
-                    processImpact(currentSwingPeak);
-                }
-                isSwinging = false;
-                currentSwingPeak = { speed: 0, spin: 0, ax: 0, ay: 0, az: 0, gx: 0, gy: 0, gz: 0 };
             }
 
             if (!isHistoryView && !isSleeping) {
@@ -648,17 +701,21 @@
         }
 
         function detectStrokeType(peak) {
+            const typeMap = {
+                SERVE:    { code: "SERVE",    label: "サーブ 🎾",     class: "type-serve" },
+                SMASH:    { code: "SMASH",    label: "スマッシュ 💥", class: "type-smash" },
+                FOREHAND: { code: "FOREHAND", label: "フォア 🔴",     class: "type-forehand" },
+                BACKHAND: { code: "BACKHAND", label: "バック 🔵",     class: "type-backhand" }
+            };
+            if (peak.presetType && typeMap[peak.presetType]) {
+                return typeMap[peak.presetType];
+            }
+
             const isOverhead = (peak.az < -0.3 || peak.ay > 0.6);
             if (isOverhead) {
-                if (peak.speed > 55.0) {
-                    return { code: "SERVE", label: "サーブ 🎾", class: "type-serve" };
-                }
-                return { code: "SMASH", label: "スマッシュ 💥", class: "type-smash" };
+                return peak.speed > 55.0 ? typeMap.SERVE : typeMap.SMASH;
             }
-            if (peak.gz >= 0) {
-                return { code: "FOREHAND", label: "フォア 🔴", class: "type-forehand" };
-            }
-            return { code: "BACKHAND", label: "バック 🔵", class: "type-backhand" };
+            return peak.gz >= 0 ? typeMap.FOREHAND : typeMap.BACKHAND;
         }
 
         function processImpact(peak) {
