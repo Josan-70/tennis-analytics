@@ -226,7 +226,7 @@
         const MAX_SPIN_RPM = 4500;
         const maxDataPoints = 40;
 
-        let shotHistory = { speeds: [], spins: [], times: [], types: [], dists: [] };
+        let shotHistory = { speeds: [], spins: [], times: [], types: [], dists: [], netCms: [] };
         let strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
         let isSwinging = false;
         let currentSwingPeak = null;
@@ -250,6 +250,37 @@
             const n = Number(val);
             if (!Number.isFinite(n) || n < 0) return 0;
             return Math.min(MAX_SPIN_RPM, n);
+        }
+
+        function simulateTrajectory(headSpeed, spinRpm) {
+            const sp = clampSpeed(headSpeed);
+            const rp = clampSpin(spinRpm);
+            const ballSpeedMps = (sp * 1.35) / 3.6;
+            const launchAngleRad = 11.0 * (Math.PI / 180.0);
+            const g = 9.81;
+            const magnusAcc = (rp / 1000.0) * 2.2;
+
+            let vx = ballSpeedMps * Math.cos(launchAngleRad);
+            let vy = ballSpeedMps * Math.sin(launchAngleRad);
+            let x = 0, y = 1.0, dt = 0.01;
+            let netClearanceCm = 0, netPassed = false;
+
+            while (y > 0 && x < 35) {
+                x += vx * dt;
+                y += vy * dt;
+                vy -= (g + magnusAcc) * dt;
+                vx -= (0.005 * vx * vx) * dt;
+
+                if (!netPassed && x >= 11.89) {
+                    netClearanceCm = (y - 0.914) * 100;
+                    netPassed = true;
+                }
+            }
+
+            return {
+                dist: Number(x.toFixed(1)),
+                netCm: Math.round(Math.max(0, netClearanceCm))
+            };
         }
 
         function formatJstTime(date = new Date()) {
@@ -364,9 +395,14 @@
         wakeBtn.addEventListener('click', () => setSleepMode(false));
 
         function buildCsvString(shots) {
-            let csv = "No,実時刻(JST),種別,ヘッドスピード(km/h),スピン量(rpm),推定飛距離(m)\n";
+            let csv = "No,実時刻(JST),種別,ヘッドスピード(km/h),スピン量(rpm),推定飛距離(m),ネット上通過高さ(cm)\n";
             shots.forEach((s, idx) => {
-                csv += `${idx + 1},${s.timeStr},${s.type},${clampSpeed(s.speed).toFixed(1)},${Math.round(clampSpin(s.spin))},${s.dist}\n`;
+                const sp = clampSpeed(s.speed);
+                const rp = Math.round(clampSpin(s.spin));
+                const sim = (s.dist !== undefined && s.netCm !== undefined)
+                    ? { dist: Number(s.dist) || 0, netCm: Math.round(Number(s.netCm) || 0) }
+                    : simulateTrajectory(sp, rp);
+                csv += `${idx + 1},${s.timeStr},${s.type},${sp.toFixed(1)},${rp},${sim.dist.toFixed(1)},${sim.netCm}\n`;
             });
             return csv;
         }
@@ -453,7 +489,9 @@
             renderPastLogsList();
         }
 
-        function applyShotsSummaryToCards(shots) {
+        function applyShotsSummaryToCards(shots, options = {}) {
+            const updateTrajectoryAvg = options.updateTrajectoryAvg === true;
+
             if (!Array.isArray(shots) || shots.length === 0) {
                 speedMaxEl.textContent = '0.0';
                 speedAveEl.textContent = '0.0';
@@ -464,11 +502,18 @@
                 cntBackEl.textContent = '0';
                 cntServeEl.textContent = '0';
                 cntSmashEl.textContent = '0';
+                if (updateTrajectoryAvg) {
+                    distValEl.textContent = '0.0';
+                    netValEl.textContent = '0';
+                    courtJudgeEl.textContent = '-';
+                    courtJudgeEl.className = 'judgement in-court';
+                }
                 return;
             }
 
             let maxSpeed = 0, sumSpeed = 0;
             let maxSpin = 0, sumSpin = 0;
+            let sumDist = 0, sumNetCm = 0;
             const counts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
 
             shots.forEach((s) => {
@@ -480,6 +525,16 @@
                 sumSpin += rp;
                 if (counts[s.type] !== undefined) {
                     counts[s.type]++;
+                }
+
+                if (updateTrajectoryAvg) {
+                    const hasStoredDist = s.dist !== undefined && s.dist !== null && Number.isFinite(Number(s.dist)) && Number(s.dist) > 0;
+                    const hasStoredNet = s.netCm !== undefined && s.netCm !== null && Number.isFinite(Number(s.netCm));
+                    const sim = (hasStoredDist && hasStoredNet)
+                        ? { dist: Number(s.dist), netCm: Number(s.netCm) }
+                        : simulateTrajectory(sp, rp);
+                    sumDist += sim.dist;
+                    sumNetCm += Math.max(0, sim.netCm);
                 }
             });
 
@@ -493,6 +548,21 @@
             cntBackEl.textContent = String(counts.BACKHAND);
             cntServeEl.textContent = String(counts.SERVE);
             cntSmashEl.textContent = String(counts.SMASH);
+
+            if (updateTrajectoryAvg) {
+                const aveDist = sumDist / shots.length;
+                const aveNetCm = Math.round(sumNetCm / shots.length);
+                distValEl.textContent = aveDist.toFixed(1);
+                netValEl.textContent = String(aveNetCm);
+
+                if (aveNetCm > 0 && aveDist <= 23.77) {
+                    courtJudgeEl.textContent = "IN";
+                    courtJudgeEl.className = "judgement in-court";
+                } else {
+                    courtJudgeEl.textContent = "OUT";
+                    courtJudgeEl.className = "judgement out-court";
+                }
+            }
         }
 
         function renderPastLogsList() {
@@ -519,8 +589,8 @@
                 viewBtn.addEventListener('click', () => {
                     activeCsvShots = Array.isArray(log.shots) ? log.shots : [];
                     setCsvButtonsEnabled(activeCsvShots.length > 0);
-                    applyShotsSummaryToCards(activeCsvShots);
-                    chartTitle.textContent = `過去ログ（${log.dateStr} ${log.startTime}〜${log.endTime} / 全${log.count}打）`;
+                    applyShotsSummaryToCards(activeCsvShots, { updateTrajectoryAvg: true });
+                    chartTitle.textContent = `過去ログ（${log.dateStr} ${log.startTime}〜${log.endTime} / 全${log.count}打・平均表示）`;
                     renderHistoryGraph(activeCsvShots);
                 });
 
@@ -549,14 +619,20 @@
 
         function buildFallbackShotsFromHistory() {
             const nowMs = Date.now();
-            return shotHistory.speeds.map((sp, idx) => ({
-                timeStr: shotHistory.times[idx] || formatJstTime(new Date(nowMs)),
-                timestamp: nowMs,
-                type: shotHistory.types[idx] || "FOREHAND",
-                speed: clampSpeed(sp).toFixed(1),
-                spin: Math.round(clampSpin(shotHistory.spins[idx] || 0)),
-                dist: shotHistory.dists[idx] || "0.0"
-            }));
+            return shotHistory.speeds.map((sp, idx) => {
+                const clampedSp = clampSpeed(sp);
+                const clampedRp = Math.round(clampSpin(shotHistory.spins[idx] || 0));
+                const sim = simulateTrajectory(clampedSp, clampedRp);
+                return {
+                    timeStr: shotHistory.times[idx] || formatJstTime(new Date(nowMs)),
+                    timestamp: nowMs,
+                    type: shotHistory.types[idx] || "FOREHAND",
+                    speed: clampedSp.toFixed(1),
+                    spin: clampedRp,
+                    dist: shotHistory.dists[idx] !== undefined ? Number(shotHistory.dists[idx]).toFixed(1) : sim.dist.toFixed(1),
+                    netCm: shotHistory.netCms[idx] !== undefined ? Math.round(Number(shotHistory.netCms[idx])) : sim.netCm
+                };
+            });
         }
 
         recBtn.addEventListener('click', () => {
@@ -590,8 +666,8 @@
                     activeCsvShots = finalShots;
                     setCsvButtonsEnabled(true);
                     saveCurrentSessionToPastLogs(activeCsvShots);
-                    applyShotsSummaryToCards(activeCsvShots);
-                    chartTitle.textContent = `プレイログ結果（全 ${activeCsvShots.length} 打 / JST）`;
+                    applyShotsSummaryToCards(activeCsvShots, { updateTrajectoryAvg: true });
+                    chartTitle.textContent = `プレイログ結果（全 ${activeCsvShots.length} 打 / JST・平均表示）`;
                     renderHistoryGraph(activeCsvShots);
                 } else {
                     setCsvButtonsEnabled(false);
@@ -607,7 +683,7 @@
             recBtn.className = "btn-rec-start";
             recDot.style.display = "none";
 
-            shotHistory = { speeds: [], spins: [], times: [], types: [], dists: [] };
+            shotHistory = { speeds: [], spins: [], times: [], types: [], dists: [], netCms: [] };
             strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
             recordedShots = [];
             activeCsvShots = [];
@@ -616,12 +692,7 @@
             lastPeakUpdateMs = 0;
             lastImpactMs = 0;
 
-            applyShotsSummaryToCards([]);
-            distValEl.textContent = '0.0';
-            netValEl.textContent = '0';
-            courtJudgeEl.textContent = '-';
-            courtJudgeEl.className = 'judgement in-court';
-
+            applyShotsSummaryToCards([], { updateTrajectoryAvg: true });
             strokeTypeBadge.textContent = '--';
             strokeTypeBadge.className = 'stroke-badge type-unknown';
 
@@ -821,35 +892,16 @@
             const stroke = detectStrokeType(peak);
             strokeCounts[stroke.code]++;
 
-            const ballSpeedMps = (headSpeed * 1.35) / 3.6;
-            const launchAngleRad = 11.0 * (Math.PI / 180.0);
-            const g = 9.81;
-            const magnusAcc = (spinRpm / 1000.0) * 2.2;
-
-            let vx = ballSpeedMps * Math.cos(launchAngleRad);
-            let vy = ballSpeedMps * Math.sin(launchAngleRad);
-            let x = 0, y = 1.0, dt = 0.01;
-            let netClearanceCm = 0, netPassed = false;
-
-            while (y > 0 && x < 35) {
-                x += vx * dt;
-                y += vy * dt;
-                vy -= (g + magnusAcc) * dt;
-                vx -= (0.005 * vx * vx) * dt;
-
-                if (!netPassed && x >= 11.89) {
-                    netClearanceCm = (y - 0.914) * 100;
-                    netPassed = true;
-                }
-            }
-
-            const distFixed = x.toFixed(1);
+            const sim = simulateTrajectory(headSpeed, spinRpm);
+            const distFixed = sim.dist.toFixed(1);
+            const netCmVal = sim.netCm;
 
             shotHistory.speeds.push(headSpeed);
             shotHistory.spins.push(spinRpm);
             shotHistory.times.push(jstTimeStr);
             shotHistory.types.push(stroke.code);
-            shotHistory.dists.push(distFixed);
+            shotHistory.dists.push(sim.dist);
+            shotHistory.netCms.push(netCmVal);
 
             const maxSpeed = Math.max(...shotHistory.speeds);
             const aveSpeed = shotHistory.speeds.reduce((a, b) => a + b, 0) / shotHistory.speeds.length;
@@ -872,9 +924,9 @@
                 shotCountEl.textContent = shotHistory.speeds.length;
 
                 distValEl.textContent = distFixed;
-                netValEl.textContent = Math.max(0, netClearanceCm).toFixed(0);
+                netValEl.textContent = String(netCmVal);
 
-                if (netClearanceCm > 0 && x <= 23.77) {
+                if (netCmVal > 0 && sim.dist <= 23.77) {
                     courtJudgeEl.textContent = "IN";
                     courtJudgeEl.className = "judgement in-court";
                 } else {
@@ -890,7 +942,8 @@
                     type: stroke.code,
                     speed: headSpeed.toFixed(1),
                     spin: Math.round(spinRpm),
-                    dist: distFixed
+                    dist: distFixed,
+                    netCm: netCmVal
                 });
             }
         }
