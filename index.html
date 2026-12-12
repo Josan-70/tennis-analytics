@@ -439,6 +439,49 @@
             renderPastLogsList();
         }
 
+        // 📊 指定したショット配列の MAX / AVE / 打数 / F,B,S,Sm をカードに反映
+        function applyShotsSummaryToCards(shots) {
+            if (!Array.isArray(shots) || shots.length === 0) {
+                speedMaxEl.textContent = '0.0';
+                speedAveEl.textContent = '0.0';
+                spinMaxEl.textContent = '0';
+                spinAveEl.textContent = '0';
+                shotCountEl.textContent = '0';
+                cntForeEl.textContent = '0';
+                cntBackEl.textContent = '0';
+                cntServeEl.textContent = '0';
+                cntSmashEl.textContent = '0';
+                return;
+            }
+
+            let maxSpeed = 0, sumSpeed = 0;
+            let maxSpin = 0, sumSpin = 0;
+            const counts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
+
+            shots.forEach((s) => {
+                const sp = Number(s.speed) || 0;
+                const rp = Number(s.spin) || 0;
+                if (sp > maxSpeed) maxSpeed = sp;
+                sumSpeed += sp;
+                if (rp > maxSpin) maxSpin = rp;
+                sumSpin += rp;
+                if (counts[s.type] !== undefined) {
+                    counts[s.type]++;
+                }
+            });
+
+            speedMaxEl.textContent = maxSpeed.toFixed(1);
+            speedAveEl.textContent = (sumSpeed / shots.length).toFixed(1);
+            spinMaxEl.textContent = Math.round(maxSpin);
+            spinAveEl.textContent = Math.round(sumSpin / shots.length);
+            shotCountEl.textContent = String(shots.length);
+
+            cntForeEl.textContent = String(counts.FOREHAND);
+            cntBackEl.textContent = String(counts.BACKHAND);
+            cntServeEl.textContent = String(counts.SERVE);
+            cntSmashEl.textContent = String(counts.SMASH);
+        }
+
         function renderPastLogsList() {
             const logs = loadPastLogs();
             if (logs.length === 0) {
@@ -461,10 +504,11 @@
                 viewBtn.className = 'btn-view-sm';
                 viewBtn.textContent = '表示・CSV';
                 viewBtn.addEventListener('click', () => {
-                    activeCsvShots = log.shots;
-                    setCsvButtonsEnabled(true);
+                    activeCsvShots = Array.isArray(log.shots) ? log.shots : [];
+                    setCsvButtonsEnabled(activeCsvShots.length > 0);
+                    applyShotsSummaryToCards(activeCsvShots);
                     chartTitle.textContent = `過去ログ（${log.dateStr} ${log.startTime}〜${log.endTime} / 全${log.count}打）`;
-                    renderHistoryGraph(log.shots);
+                    renderHistoryGraph(activeCsvShots);
                 });
 
                 const delBtn = document.createElement('button');
@@ -534,6 +578,7 @@
                     activeCsvShots = finalShots;
                     setCsvButtonsEnabled(true);
                     saveCurrentSessionToPastLogs(activeCsvShots);
+                    applyShotsSummaryToCards(activeCsvShots);
                     chartTitle.textContent = `プレイログ結果（全 ${activeCsvShots.length} 打 / JST）`;
                     renderHistoryGraph(activeCsvShots);
                 } else {
@@ -560,20 +605,11 @@
             lastPeakUpdateMs = 0;
             lastImpactMs = 0;
 
-            speedMaxEl.textContent = '0.0';
-            speedAveEl.textContent = '0.0';
-            spinMaxEl.textContent = '0';
-            spinAveEl.textContent = '0';
-            shotCountEl.textContent = '0';
+            applyShotsSummaryToCards([]);
             distValEl.textContent = '0.0';
             netValEl.textContent = '0';
             courtJudgeEl.textContent = '-';
             courtJudgeEl.className = 'judgement in-court';
-
-            cntForeEl.textContent = '0';
-            cntBackEl.textContent = '0';
-            cntServeEl.textContent = '0';
-            cntSmashEl.textContent = '0';
 
             strokeTypeBadge.textContent = '--';
             strokeTypeBadge.className = 'stroke-badge type-unknown';
