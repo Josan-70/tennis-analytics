@@ -222,6 +222,8 @@
         const RACQUET_LENGTH = 0.65;
         const SWING_THRESHOLD = 15.0;
         const PEAK_SETTLE_MS = 350;
+        const MAX_SPEED_KMH = 180.0;
+        const MAX_SPIN_RPM = 4500;
         const maxDataPoints = 40;
 
         let shotHistory = { speeds: [], spins: [], times: [], types: [], dists: [] };
@@ -238,7 +240,18 @@
         let isSleeping = false;
         let wakeLockSentinel = null;
 
-        // 🕒 日本時間（JST: HH:MM:SS）を取得する関数
+        function clampSpeed(val) {
+            const n = Number(val);
+            if (!Number.isFinite(n) || n < 0) return 0;
+            return Math.min(MAX_SPEED_KMH, n);
+        }
+
+        function clampSpin(val) {
+            const n = Number(val);
+            if (!Number.isFinite(n) || n < 0) return 0;
+            return Math.min(MAX_SPIN_RPM, n);
+        }
+
         function formatJstTime(date = new Date()) {
             return date.toLocaleTimeString('ja-JP', {
                 timeZone: 'Asia/Tokyo',
@@ -249,7 +262,6 @@
             });
         }
 
-        // 📅 日本時間（JST: YYYY-MM-DD）を取得する関数
         function formatJstDate(date = new Date()) {
             const parts = new Intl.DateTimeFormat('ja-JP', {
                 timeZone: 'Asia/Tokyo',
@@ -263,7 +275,6 @@
             return `${y}-${m}-${d}`;
         }
 
-        // 🔒 パスワード認証
         function checkPassword() {
             try {
                 const saved = sessionStorage.getItem("app_auth");
@@ -292,7 +303,6 @@
             shareBtn.disabled = !enabled;
         }
 
-        // 📊 Chart.js 初期化（JST時刻をX軸に表示）
         const ctx = document.getElementById('analyticsChart').getContext('2d');
         const analyticsChart = new Chart(ctx, {
             type: 'line',
@@ -311,13 +321,20 @@
                         display: true,
                         ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 }
                     },
-                    ySpeed: { type: 'linear', position: 'left', min: 0, max: 160, title: { display: true, text: 'km/h' } },
+                    ySpeed: { type: 'linear', position: 'left', min: 0, max: MAX_SPEED_KMH, title: { display: true, text: 'km/h' } },
                     ySpin:  { type: 'linear', position: 'right', min: 0, max: 3500, grid: { drawOnChartArea: false }, title: { display: true, text: 'rpm' } }
                 }
             }
         });
 
-        // 💤 休眠モード切替
+        function syncSpeedAxisMax() {
+            const ds = analyticsChart.data.datasets[0]?.data || [];
+            const peakInChart = ds.reduce((m, v) => Math.max(m, Number(v) || 0), 0);
+            analyticsChart.options.scales.ySpeed.max = peakInChart > MAX_SPEED_KMH
+                ? Math.ceil(peakInChart / 20) * 20
+                : MAX_SPEED_KMH;
+        }
+
         async function setSleepMode(enable) {
             isSleeping = enable;
             if (enable) {
@@ -333,6 +350,7 @@
             } else {
                 sleepOverlay.classList.remove('active');
                 sleepBtn.classList.remove('active');
+                syncSpeedAxisMax();
                 analyticsChart.update();
                 if ('wakeLock' in navigator && navigator.wakeLock && document.visibilityState === 'visible') {
                     try {
@@ -345,11 +363,10 @@
         sleepBtn.addEventListener('click', () => setSleepMode(true));
         wakeBtn.addEventListener('click', () => setSleepMode(false));
 
-        // 📄 CSV文字列生成（JST実時刻）
         function buildCsvString(shots) {
             let csv = "No,実時刻(JST),種別,ヘッドスピード(km/h),スピン量(rpm),推定飛距離(m)\n";
             shots.forEach((s, idx) => {
-                csv += `${idx + 1},${s.timeStr},${s.type},${s.speed},${s.spin},${s.dist}\n`;
+                csv += `${idx + 1},${s.timeStr},${s.type},${clampSpeed(s.speed).toFixed(1)},${Math.round(clampSpin(s.spin))},${s.dist}\n`;
             });
             return csv;
         }
@@ -360,7 +377,6 @@
             return `tennis_log_${datePart}_${firstTime}.csv`;
         }
 
-        // 📥 CSVダウンロード
         exportBtn.addEventListener('click', () => {
             if (!activeCsvShots || activeCsvShots.length === 0) return;
             const csvText = buildCsvString(activeCsvShots);
@@ -375,7 +391,6 @@
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         });
 
-        // 📤 CSV共有
         shareBtn.addEventListener('click', async () => {
             if (!activeCsvShots || activeCsvShots.length === 0) return;
             const csvText = buildCsvString(activeCsvShots);
@@ -405,7 +420,6 @@
             alert("このブラウザでは共有できません。「📥 CSV出力」からダウンロードしてください。");
         });
 
-        // 📚 過去ログ保存・描画・削除
         function loadPastLogs() {
             try {
                 const raw = localStorage.getItem(STORAGE_KEY);
@@ -439,7 +453,6 @@
             renderPastLogsList();
         }
 
-        // 📊 指定したショット配列の MAX / AVE / 打数 / F,B,S,Sm をカードに反映
         function applyShotsSummaryToCards(shots) {
             if (!Array.isArray(shots) || shots.length === 0) {
                 speedMaxEl.textContent = '0.0';
@@ -459,8 +472,8 @@
             const counts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
 
             shots.forEach((s) => {
-                const sp = Number(s.speed) || 0;
-                const rp = Number(s.spin) || 0;
+                const sp = clampSpeed(s.speed);
+                const rp = clampSpin(s.spin);
                 if (sp > maxSpeed) maxSpeed = sp;
                 sumSpeed += sp;
                 if (rp > maxSpin) maxSpin = rp;
@@ -540,13 +553,12 @@
                 timeStr: shotHistory.times[idx] || formatJstTime(new Date(nowMs)),
                 timestamp: nowMs,
                 type: shotHistory.types[idx] || "FOREHAND",
-                speed: Number(sp).toFixed(1),
-                spin: Math.round(shotHistory.spins[idx] || 0),
+                speed: clampSpeed(sp).toFixed(1),
+                spin: Math.round(clampSpin(shotHistory.spins[idx] || 0)),
                 dist: shotHistory.dists[idx] || "0.0"
             }));
         }
 
-        // 🔴 記録開始 / 終了
         recBtn.addEventListener('click', () => {
             if (!isRecording) {
                 isRecording = true;
@@ -589,7 +601,6 @@
             }
         });
 
-        // 🔄 リセット
         resetBtn.addEventListener('click', () => {
             isRecording = false;
             recBtn.textContent = "▶ 記録開始";
@@ -618,7 +629,6 @@
             switchToRealtimeGraph();
         });
 
-        // 📡 BLE 接続
         connectBtn.addEventListener('click', async () => {
             if (!navigator.bluetooth) {
                 alert("Web Bluetooth APIに対応していません（Bluefyや対応ブラウザをご利用ください）。");
@@ -665,7 +675,6 @@
             }
         });
 
-        // 🔋 バッテリー解析（mV 2バイト / % 1バイト 両対応）
         function updateBatteryFromDataView(dataView) {
             if (!dataView) return;
             let pct = 0;
@@ -698,7 +707,6 @@
             processImpact(peakToCommit);
         }
 
-        // 📊 BLE受信データ解析（36バイト=9要素 / 24バイト=6要素 自動判別）
         function handleData(event) {
             const nowMs = Date.now();
             const jstNowStr = formatJstTime(new Date(nowMs));
@@ -745,15 +753,14 @@
                 }
             }
 
-            if (!Number.isFinite(speedKmh) || speedKmh < 0) speedKmh = 0;
-            if (!Number.isFinite(spinRpm) || spinRpm < 0) spinRpm = 0;
+            speedKmh = clampSpeed(speedKmh);
+            spinRpm = clampSpin(spinRpm);
 
             if (!isSleeping) {
                 speedValEl.textContent = speedKmh.toFixed(1);
                 spinValEl.textContent = Math.round(spinRpm);
             }
 
-            // スイングピーク検出
             if (speedKmh >= SWING_THRESHOLD && (nowMs - lastImpactMs > 250)) {
                 if (!isSwinging || !currentSwingPeak) {
                     isSwinging = true;
@@ -771,7 +778,6 @@
                 }
             }
 
-            // リアルタイムグラフにJST時刻と値を追加
             if (!isHistoryView && !isSleeping) {
                 analyticsChart.data.labels.push(jstNowStr);
                 analyticsChart.data.datasets[0].data.push(speedKmh);
@@ -783,6 +789,7 @@
                 analyticsChart.data.datasets.forEach(ds => {
                     if (ds.data.length > maxDataPoints) ds.data.shift();
                 });
+                syncSpeedAxisMax();
                 analyticsChart.update();
             }
         }
@@ -806,8 +813,8 @@
         }
 
         function processImpact(peak) {
-            const headSpeed = peak.speed;
-            const spinRpm = peak.spin;
+            const headSpeed = clampSpeed(peak.speed);
+            const spinRpm = clampSpin(peak.spin);
             const now = new Date(peak.timestamp || Date.now());
             const jstTimeStr = peak.timeStr || formatJstTime(now);
 
@@ -888,22 +895,21 @@
             }
         }
 
-        // 📈 記録・過去ログのタイムライン描画（横軸は実時刻 JST）
         function renderHistoryGraph(shots = []) {
             isHistoryView = true;
             analyticsChart.data.labels = shots.map(s => s.timeStr);
-            analyticsChart.data.datasets[0].data = shots.map(s => Number(s.speed));
+            analyticsChart.data.datasets[0].data = shots.map(s => clampSpeed(s.speed));
             analyticsChart.data.datasets[0].pointRadius = 6;
             analyticsChart.data.datasets[0].showLine = true;
 
-            analyticsChart.data.datasets[1].data = shots.map(s => Number(s.spin));
+            analyticsChart.data.datasets[1].data = shots.map(s => clampSpin(s.spin));
             analyticsChart.data.datasets[1].pointRadius = 6;
             analyticsChart.data.datasets[1].showLine = true;
 
+            syncSpeedAxisMax();
             analyticsChart.update();
         }
 
-        // 🔄 リアルタイムグラフ描画モードに戻す
         function switchToRealtimeGraph() {
             isHistoryView = false;
             chartTitle.textContent = "リアルタイム・スイング解析";
@@ -914,10 +920,10 @@
             analyticsChart.data.datasets[1].data = [];
             analyticsChart.data.datasets[1].pointRadius = 2;
             analyticsChart.data.datasets[1].showLine = true;
+            analyticsChart.options.scales.ySpeed.max = MAX_SPEED_KMH;
             analyticsChart.update();
         }
 
-        // 初期起動
         if (checkPassword()) {
             registerServiceWorkerSafely();
             renderPastLogsList();
