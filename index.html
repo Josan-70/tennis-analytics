@@ -8,32 +8,36 @@
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#007bff">
     <style>
-        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; text-align: center; margin: 15px; background: #eef2f5; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; text-align: center; margin: 15px; background: #eef2f5; color: #222; }
         h1 { color: #222; margin-bottom: 5px; }
         .controls { margin-bottom: 15px; display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
-        
-        button { padding: 10px 20px; font-size: 15px; font-weight: bold; cursor: pointer; color: white; border: none; border-radius: 8px; transition: 0.2s; }
+
+        button { padding: 10px 18px; font-size: 14px; font-weight: bold; cursor: pointer; color: white; border: none; border-radius: 8px; transition: 0.2s; }
         button:disabled { background: #ccc !important; cursor: not-allowed; }
-        
+
         .btn-connect { background: #007bff; }
         .btn-reset { background: #6c757d; }
         .btn-rec-start { background: #28a745; }
         .btn-rec-stop { background: #dc3545; }
         .btn-export { background: #17a2b8; }
+        .btn-share { background: #20c997; color: #111; }
+        .btn-sleep { background: #495057; }
+        .btn-sleep.active { background: #6610f2; }
+        .btn-danger-sm { background: #dc3545; padding: 6px 10px; font-size: 12px; }
+        .btn-view-sm { background: #007bff; padding: 6px 10px; font-size: 12px; }
 
-        .grid-container { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; max-width: 950px; margin: 20px auto; }
+        .grid-container { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 15px; max-width: 980px; margin: 20px auto; }
         .card { background: white; padding: 15px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); text-align: center; }
         .card-title { font-size: 13px; color: #666; font-weight: bold; text-transform: uppercase; }
         .card-main { font-size: 32px; font-weight: bold; color: #111; margin: 5px 0; }
         .card-sub { font-size: 12px; color: #777; display: flex; justify-content: space-around; border-top: 1px solid #eee; margin-top: 8px; padding-top: 6px; }
-        
+
         .speed-color { color: #ff3e3e; }
         .spin-color { color: #28a745; }
         .dist-color { color: #17a2b8; }
         .net-color { color: #fd7e14; }
         .battery-color { color: #007bff; }
 
-        /* 種目バッジスタイル */
         .stroke-badge { display: inline-block; padding: 3px 10px; border-radius: 6px; font-weight: bold; color: white; font-size: 14px; margin-top: 4px; }
         .type-serve { background-color: #9c27b0; }
         .type-smash { background-color: #e91e63; }
@@ -45,117 +49,151 @@
         .in-court { background-color: #28a745; }
         .out-court { background-color: #dc3545; }
 
-        .chart-container { max-width: 950px; margin: 15px auto; background: white; padding: 15px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); }
+        .panel-box { max-width: 980px; margin: 15px auto; background: white; padding: 15px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.06); text-align: left; }
+        .panel-box h3 { margin-top: 0; text-align: center; }
         .rec-indicator { display: inline-block; width: 10px; height: 10px; background-color: #dc3545; border-radius: 50%; margin-right: 5px; animation: blink 1s infinite; }
         @keyframes blink { 0% { opacity: 1; } 50% { opacity: 0.2; } 100% { opacity: 1; } }
         canvas { max-height: 280px; }
+
+        .history-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+        .history-item { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; font-size: 13px; }
+        .history-actions { display: flex; gap: 6px; }
+        .muted { color: #666; font-size: 13px; text-align: center; }
+
+        /* 休眠オーバーレイ */
+        #sleepOverlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(15, 23, 42, 0.94);
+            color: #f8fafc;
+            z-index: 9999;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 24px;
+            text-align: center;
+        }
+        #sleepOverlay.active { display: flex; }
+        #sleepOverlay h2 { margin-bottom: 8px; font-size: 24px; }
+        #sleepOverlay p { color: #cbd5e1; margin-bottom: 20px; }
     </style>
 </head>
 <body>
 
-    <!-- 🔒 パスワード保護 ＆ PWA設定 -->
-    <script>
-        const SECRET_PASS = "tennis2026"; 
-        let userPass = sessionStorage.getItem("app_auth");
-
-        if (userPass !== SECRET_PASS) {
-            userPass = prompt("【限定アクセス】パスワードを入力してください:");
-            if (userPass === SECRET_PASS) {
-                sessionStorage.setItem("app_auth", userPass);
-            } else {
-                alert("パスワードが違います。アクセスできません。");
-                document.body.innerHTML = "<div style='margin-top:100px;'><h2>🔒 パスワード保護されています</h2><p>正しいパスワードを入力して再読み込みしてください。</p></div>";
-                window.stop();
-            }
-        }
-
-        if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.register('./sw.js');
-        }
-    </script>
-
-    <h1>🎾 XIAO Tennis Analytics Pro</h1>
-    <p id="status">ステータス: 未接続</p>
-
-    <!-- 操作ボタンエリア -->
-    <div class="controls">
-        <button id="connectBtn" class="btn-connect">BLE 接続開始</button>
-        <button id="recBtn" class="btn-rec-start" disabled>▶ 記録開始</button>
-        <button id="exportBtn" class="btn-export" style="display: none;">📥 CSV出力</button>
-        <button id="resetBtn" class="btn-reset">統計リセット</button>
+    <!-- 💤 休眠モードオーバーレイ -->
+    <div id="sleepOverlay">
+        <h2>💤 休眠モード中</h2>
+        <p id="sleepInfo">画面描画を抑えて待機しています（BLE接続は維持されます）。</p>
+        <button id="wakeBtn" class="btn-connect">▶ 休眠を解除して復帰</button>
     </div>
 
-    <div class="grid-container">
-        <!-- 🎯 ショット判定 ＆ ヘッドスピード -->
-        <div class="card">
-            <div class="card-title">種目 ＆ ヘッドスピード</div>
-            <div><span id="strokeTypeBadge" class="stroke-badge type-unknown">--</span></div>
-            <div class="card-main speed-color"><span id="speedVal">0.0</span><span style="font-size: 16px;"> km/h</span></div>
-            <div class="card-sub">
-                <span>MAX: <b id="speedMax">0.0</b></span>
-                <span>AVE: <b id="speedAve">0.0</b></span>
-            </div>
+    <div id="appRoot">
+        <h1>🎾 XIAO Tennis Analytics Pro</h1>
+        <p id="status">ステータス: 未接続</p>
+
+        <!-- 操作ボタンエリア -->
+        <div class="controls">
+            <button id="connectBtn" class="btn-connect">BLE 接続開始</button>
+            <button id="recBtn" class="btn-rec-start" disabled>▶ 記録開始</button>
+            <button id="exportBtn" class="btn-export" style="display: none;">📥 CSV出力</button>
+            <button id="shareBtn" class="btn-share" style="display: none;">📤 CSV共有</button>
+            <button id="sleepBtn" class="btn-sleep">💤 休眠</button>
+            <button id="resetBtn" class="btn-reset">統計リセット</button>
         </div>
 
-        <!-- 🌀 スピン量 -->
-        <div class="card">
-            <div class="card-title">スピン量 (rpm)</div>
-            <div class="card-main spin-color" id="spinVal">0</div>
-            <div class="card-sub">
-                <span>MAX: <b id="spinMax">0</b></span>
-                <span>AVE: <b id="spinAve">0</b></span>
+        <div class="grid-container">
+            <!-- 🎯 ショット判定 ＆ ヘッドスピード -->
+            <div class="card">
+                <div class="card-title">種目 ＆ ヘッドスピード</div>
+                <div><span id="strokeTypeBadge" class="stroke-badge type-unknown">--</span></div>
+                <div class="card-main speed-color"><span id="speedVal">0.0</span><span style="font-size: 16px;"> km/h</span></div>
+                <div class="card-sub">
+                    <span>MAX: <b id="speedMax">0.0</b></span>
+                    <span>AVE: <b id="speedAve">0.0</b></span>
+                </div>
             </div>
-        </div>
 
-        <!-- 📏 飛距離 ＆ 種目内訳 -->
-        <div class="card">
-            <div class="card-title">推定飛距離 ＆ 内訳</div>
-            <div class="card-main dist-color"><span id="distVal">0.0</span><span style="font-size: 16px;"> m</span></div>
-            <div class="card-sub" style="flex-direction: column; gap: 3px;">
-                <div>判定: <span id="courtJudge" class="judgement in-court">-</span> | 計 <b id="shotCount">0</b> 打</div>
-                <div style="font-size:11px; color:#555;">
-                    F:<b id="cntFore">0</b> B:<b id="cntBack">0</b> S:<b id="cntServe">0</b> Sm:<b id="cntSmash">0</b>
+            <!-- 🌀 スピン量 -->
+            <div class="card">
+                <div class="card-title">スピン量 (rpm)</div>
+                <div class="card-main spin-color" id="spinVal">0</div>
+                <div class="card-sub">
+                    <span>MAX: <b id="spinMax">0</b></span>
+                    <span>AVE: <b id="spinAve">0</b></span>
+                </div>
+            </div>
+
+            <!-- 📏 飛距離 ＆ 種目内訳 -->
+            <div class="card">
+                <div class="card-title">推定飛距離 ＆ 内訳</div>
+                <div class="card-main dist-color"><span id="distVal">0.0</span><span style="font-size: 16px;"> m</span></div>
+                <div class="card-sub" style="flex-direction: column; gap: 3px;">
+                    <div>判定: <span id="courtJudge" class="judgement in-court">-</span> | 計 <b id="shotCount">0</b> 打</div>
+                    <div style="font-size:11px; color:#555;">
+                        F:<b id="cntFore">0</b> B:<b id="cntBack">0</b> S:<b id="cntServe">0</b> Sm:<b id="cntSmash">0</b>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 🕸️ ネットクリアランス -->
+            <div class="card">
+                <div class="card-title">ネット上通過高さ (cm)</div>
+                <div class="card-main net-color" id="netVal">0</div>
+                <div class="card-sub">
+                    <span>ネット高: <b>91.4 cm</b></span>
+                    <span>クリアランス</span>
+                </div>
+            </div>
+
+            <!-- 🔋 バッテリー残量 -->
+            <div class="card">
+                <div class="card-title">バッテリー残量</div>
+                <div class="card-main battery-color"><span id="batteryVal">--</span><span style="font-size: 20px;">%</span></div>
+                <div class="card-sub">
+                    <span>状態: <b id="batteryStatus">未接続</b></span>
                 </div>
             </div>
         </div>
 
-        <!-- 🕸️ ネットクリアランス -->
-        <div class="card">
-            <div class="card-title">ネット上通過高さ (cm)</div>
-            <div class="card-main net-color" id="netVal">0</div>
-            <div class="card-sub">
-                <span>ネット高: <b>91.4 cm</b></span>
-                <span>クリアランス</span>
-            </div>
+        <!-- 📊 リアルタイム＆ショット履歴グラフ -->
+        <div class="panel-box">
+            <h3>📈 <span id="recDot" style="display:none;" class="rec-indicator"></span><span id="chartTitle">リアルタイム・スイング解析</span></h3>
+            <canvas id="analyticsChart"></canvas>
         </div>
 
-        <!-- 🔋 バッテリー残量 -->
-        <div class="card">
-            <div class="card-title">バッテリー残量</div>
-            <div class="card-main battery-color"><span id="batteryVal">--</span><span style="font-size: 20px;">%</span></div>
-            <div class="card-sub">
-                <span>状態: <b id="batteryStatus">未接続</b></span>
+        <!-- 📚 過去ログ一覧 -->
+        <div class="panel-box">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                <h3 style="margin:0;">📚 過去ログ</h3>
+                <button id="clearAllLogsBtn" class="btn-danger-sm">全ログ削除</button>
+            </div>
+            <div id="pastLogsContainer" class="history-list">
+                <p class="muted">保存された過去ログはありません。</p>
             </div>
         </div>
-    </div>
-
-    <!-- 📊 リアルタイム＆ショット履歴グラフ -->
-    <div class="chart-container">
-        <h3>📈 <span id="recDot" style="display:none;" class="rec-indicator"></span><span id="chartTitle">リアルタイム・スイング解析</span></h3>
-        <canvas id="analyticsChart"></canvas>
     </div>
 
     <script>
+        const SECRET_PASS = "tennis2026";
+        const STORAGE_KEY = "xiao_tennis_past_logs_v1";
+
         const SERVICE_UUID = '19b10000-e8f2-537e-4f6c-d104768a1214';
         const CHARACTERISTIC_UUID = '19b10001-e8f2-537e-4f6c-d104768a1214';
-        
         const BATTERY_SERVICE_UUID = '0000180f-0000-1000-8000-00805f9b34fb';
-        const BATTERY_LEVEL_UUID   = '00002a19-0000-1000-8000-00805f9b34fb';
+        const BATTERY_LEVEL_UUID = '00002a19-0000-1000-8000-00805f9b34fb';
 
         const connectBtn = document.getElementById('connectBtn');
         const recBtn = document.getElementById('recBtn');
         const exportBtn = document.getElementById('exportBtn');
+        const shareBtn = document.getElementById('shareBtn');
+        const sleepBtn = document.getElementById('sleepBtn');
+        const wakeBtn = document.getElementById('wakeBtn');
+        const sleepOverlay = document.getElementById('sleepOverlay');
+        const sleepInfo = document.getElementById('sleepInfo');
         const resetBtn = document.getElementById('resetBtn');
+        const clearAllLogsBtn = document.getElementById('clearAllLogsBtn');
+        const pastLogsContainer = document.getElementById('pastLogsContainer');
         const statusText = document.getElementById('status');
         const chartTitle = document.getElementById('chartTitle');
         const recDot = document.getElementById('recDot');
@@ -181,23 +219,72 @@
 
         const RACQUET_LENGTH = 0.65;
         const SWING_THRESHOLD = 12.0;
+        const maxDataPoints = 60;
 
         let shotHistory = { speeds: [], spins: [] };
         let strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
-
         let isSwinging = false;
         let currentSwingPeak = { speed: 0, spin: 0, ax: 0, ay: 0, az: 0, gx: 0, gy: 0, gz: 0 };
 
-        // ⏱️ ログ記録用変数
         let isRecording = false;
-        let recStartTime = null;
-        let recordedShots = []; 
-
-        // 📊 Chart.js 設定
-        const ctx = document.getElementById('analyticsChart').getContext('2d');
-        const maxDataPoints = 60;
+        let recordedShots = [];
+        let activeCsvShots = [];
         let isHistoryView = false;
+        let isSleeping = false;
+        let wakeLockSentinel = null;
 
+        // 🕒 日本時間（JST: HH:MM:SS）を取得する関数
+        function formatJstTime(date = new Date()) {
+            return date.toLocaleTimeString('ja-JP', {
+                timeZone: 'Asia/Tokyo',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: false
+            });
+        }
+
+        // 📅 日本時間（JST: YYYY-MM-DD）を取得する関数
+        function formatJstDate(date = new Date()) {
+            const parts = new Intl.DateTimeFormat('ja-JP', {
+                timeZone: 'Asia/Tokyo',
+                year: 'numeric',
+                month: '2-digit',
+                day: '2-digit'
+            }).formatToParts(date);
+            const y = parts.find(p => p.type === 'year')?.value || '2026';
+            const m = parts.find(p => p.type === 'month')?.value || '01';
+            const d = parts.find(p => p.type === 'day')?.value || '01';
+            return `${y}-${m}-${d}`;
+        }
+
+        // 🔒 パスワード認証（エラーで止まらない安全版）
+        function checkPassword() {
+            try {
+                const saved = sessionStorage.getItem("app_auth");
+                if (saved === SECRET_PASS) return true;
+                const input = prompt("【限定アクセス】パスワードを入力してください:");
+                if (input === SECRET_PASS) {
+                    sessionStorage.setItem("app_auth", input);
+                    return true;
+                }
+                document.getElementById('appRoot').innerHTML =
+                    "<div style='margin-top:80px;'><h2>🔒 パスワード保護されています</h2><p>正しいパスワードを入力して再読み込みしてください。</p></div>";
+                return false;
+            } catch (e) {
+                return true;
+            }
+        }
+
+        // Service Worker 安全登録
+        function registerServiceWorkerSafely() {
+            if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+                navigator.serviceWorker.register('./sw.js').catch(() => {});
+            }
+        }
+
+        // 📊 Chart.js 初期化
+        const ctx = document.getElementById('analyticsChart').getContext('2d');
         const analyticsChart = new Chart(ctx, {
             type: 'line',
             data: {
@@ -217,95 +304,261 @@
             }
         });
 
-        // 🔴 記録開始 / 終了ボタンの処理
+        // 💤 休眠モード切替
+        async function setSleepMode(enable) {
+            isSleeping = enable;
+            if (enable) {
+                sleepOverlay.classList.add('active');
+                sleepBtn.classList.add('active');
+                sleepInfo.textContent = isRecording
+                    ? "記録を継続しながら画面描画を抑えています。"
+                    : "画面描画を抑えて待機しています。";
+                if ('wakeLock' in navigator && navigator.wakeLock && wakeLockSentinel) {
+                    try { await wakeLockSentinel.release(); } catch (e) {}
+                    wakeLockSentinel = null;
+                }
+            } else {
+                sleepOverlay.classList.remove('active');
+                sleepBtn.classList.remove('active');
+                if (!isHistoryView) {
+                    analyticsChart.update();
+                }
+                if ('wakeLock' in navigator && navigator.wakeLock && document.visibilityState === 'visible') {
+                    try {
+                        wakeLockSentinel = await navigator.wakeLock.request('screen');
+                    } catch (e) {}
+                }
+            }
+        }
+
+        sleepBtn.addEventListener('click', () => setSleepMode(true));
+        wakeBtn.addEventListener('click', () => setSleepMode(false));
+
+        // 📄 CSV文字列生成（JST実時刻）
+        function buildCsvString(shots) {
+            let csv = "No,実時刻(JST),種別,ヘッドスピード(km/h),スピン量(rpm),推定飛距離(m)\n";
+            shots.forEach((s, idx) => {
+                csv += `${idx + 1},${s.timeStr},${s.type},${s.speed},${s.spin},${s.dist}\n`;
+            });
+            return csv;
+        }
+
+        function getCsvFilename(shots) {
+            const datePart = formatJstDate(new Date());
+            const firstTime = shots && shots.length > 0 ? shots[0].timeStr.replace(/:/g, '') : '000000';
+            return `tennis_log_${datePart}_${firstTime}.csv`;
+        }
+
+        // 📥 CSVダウンロード
+        exportBtn.addEventListener('click', () => {
+            if (!activeCsvShots || activeCsvShots.length === 0) return;
+            const csvText = buildCsvString(activeCsvShots);
+            const blob = new Blob(["\uFEFF" + csvText], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = getCsvFilename(activeCsvShots);
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
+
+        // 📤 CSV共有（Web Share API 対応時はファイル共有、非対応時はクリップボードコピー）
+        shareBtn.addEventListener('click', async () => {
+            if (!activeCsvShots || activeCsvShots.length === 0) return;
+            const csvText = buildCsvString(activeCsvShots);
+            const fileName = getCsvFilename(activeCsvShots);
+
+            try {
+                const file = new File(["\uFEFF" + csvText], fileName, { type: 'text/csv' });
+                if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                    await navigator.share({
+                        title: fileName,
+                        text: `XIAO Tennis ログ (${activeCsvShots.length}打)`,
+                        files: [file]
+                    });
+                    return;
+                }
+            } catch (err) {
+                if (err && err.name === 'AbortError') return;
+            }
+
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                try {
+                    await navigator.clipboard.writeText(csvText);
+                    alert("共有シート非対応環境のため、CSVデータをクリップボードにコピーしました。");
+                    return;
+                } catch (e) {}
+            }
+            alert("このブラウザでは共有できません。「📥 CSV出力」からダウンロードしてください。");
+        });
+
+        // 📚 過去ログ保存・描画・削除
+        function loadPastLogs() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed : [];
+            } catch (e) {
+                return [];
+            }
+        }
+
+        function savePastLogs(logs) {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(logs.slice(0, 30)));
+            } catch (e) {}
+        }
+
+        function saveCurrentSessionToPastLogs(shots) {
+            if (!shots || shots.length === 0) return;
+            const now = new Date();
+            const logs = loadPastLogs();
+            const entry = {
+                id: String(now.getTime()),
+                dateStr: formatJstDate(now),
+                startTime: shots[0].timeStr,
+                endTime: shots[shots.length - 1].timeStr,
+                count: shots.length,
+                shots: shots
+            };
+            logs.unshift(entry);
+            savePastLogs(logs);
+            renderPastLogsList();
+        }
+
+        function renderPastLogsList() {
+            const logs = loadPastLogs();
+            if (logs.length === 0) {
+                pastLogsContainer.innerHTML = '<p class="muted">保存された過去ログはありません。</p>';
+                return;
+            }
+
+            pastLogsContainer.innerHTML = '';
+            logs.forEach((log) => {
+                const item = document.createElement('div');
+                item.className = 'history-item';
+
+                const info = document.createElement('div');
+                info.innerHTML = `<b>${log.dateStr}</b> ${log.startTime} 〜 ${log.endTime}（JST） / <b>${log.count}</b> 打`;
+
+                const actions = document.createElement('div');
+                actions.className = 'history-actions';
+
+                const viewBtn = document.createElement('button');
+                viewBtn.className = 'btn-view-sm';
+                viewBtn.textContent = '表示・CSV';
+                viewBtn.addEventListener('click', () => {
+                    activeCsvShots = log.shots;
+                    exportBtn.style.display = 'inline-block';
+                    shareBtn.style.display = 'inline-block';
+                    chartTitle.textContent = `過去ログ（${log.dateStr} ${log.startTime}〜${log.endTime} / 全${log.count}打）`;
+                    renderHistoryGraph(log.shots);
+                });
+
+                const delBtn = document.createElement('button');
+                delBtn.className = 'btn-danger-sm';
+                delBtn.textContent = '削除';
+                delBtn.addEventListener('click', () => {
+                    const nextLogs = loadPastLogs().filter(x => x.id !== log.id);
+                    savePastLogs(nextLogs);
+                    renderPastLogsList();
+                });
+
+                actions.appendChild(viewBtn);
+                actions.appendChild(delBtn);
+                item.appendChild(info);
+                item.appendChild(actions);
+                pastLogsContainer.appendChild(item);
+            });
+        }
+
+        clearAllLogsBtn.addEventListener('click', () => {
+            if (!confirm("保存されている過去ログをすべて削除しますか？")) return;
+            savePastLogs([]);
+            renderPastLogsList();
+        });
+
+        // 🔴 記録開始 / 終了
         recBtn.addEventListener('click', () => {
             if (!isRecording) {
                 isRecording = true;
-                recStartTime = new Date();
                 recordedShots = [];
-                
-                recBtn.innerText = "⏹ 記録終了";
+                activeCsvShots = [];
+
+                recBtn.textContent = "⏹ 記録終了";
                 recBtn.className = "btn-rec-stop";
                 exportBtn.style.display = "none";
+                shareBtn.style.display = "none";
                 recDot.style.display = "inline-block";
-                chartTitle.innerText = "プレイログ記録中...";
+                chartTitle.textContent = "プレイログ記録中（JST）...";
 
                 switchToRealtimeGraph();
             } else {
                 isRecording = false;
-                recBtn.innerText = "▶ 記録開始";
+                recBtn.textContent = "▶ 記録開始";
                 recBtn.className = "btn-rec-start";
                 recDot.style.display = "none";
-                chartTitle.innerText = `プレイログ結果（全 ${recordedShots.length} 打）`;
+                chartTitle.textContent = `プレイログ結果（全 ${recordedShots.length} 打）`;
 
                 if (recordedShots.length > 0) {
+                    activeCsvShots = recordedShots.slice();
                     exportBtn.style.display = "inline-block";
-                    renderHistoryGraph();
+                    shareBtn.style.display = "inline-block";
+                    saveCurrentSessionToPastLogs(activeCsvShots);
+                    renderHistoryGraph(activeCsvShots);
                 } else {
                     alert("記録中に打撃が検出されませんでした。");
                 }
             }
         });
 
-        // 📥 CSV出力処理（種目列を追加）
-        exportBtn.addEventListener('click', () => {
-            if (recordedShots.length === 0) return;
-
-            let csvContent = "data:text/csv;charset=utf-8,No,経過時間,刻刻,種別,ヘッドスピード(km/h),スピン量(rpm),推定飛距離(m)\n";
-            recordedShots.forEach((s, idx) => {
-                csvContent += `${idx + 1},${s.elapsedStr},${s.timeStr},${s.type},${s.speed},${s.spin},${s.dist}\n`;
-            });
-
-            const encodedUri = encodeURI(csvContent);
-            const link = document.createElement("a");
-            link.setAttribute("href", encodedUri);
-            link.setAttribute("download", `tennis_log_${new Date().toISOString().slice(0,10)}.csv`);
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-        });
-
+        // 🔄 統計リセット
         resetBtn.addEventListener('click', () => {
             shotHistory = { speeds: [], spins: [] };
             strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
             recordedShots = [];
-            
-            speedMaxEl.innerText = '0.0';
-            speedAveEl.innerText = '0.0';
-            spinMaxEl.innerText = '0';
-            spinAveEl.innerText = '0';
-            shotCountEl.innerText = '0';
-            distValEl.innerText = '0.0';
-            netValEl.innerText = '0';
-            courtJudgeEl.innerText = '-';
+            activeCsvShots = [];
+
+            speedMaxEl.textContent = '0.0';
+            speedAveEl.textContent = '0.0';
+            spinMaxEl.textContent = '0';
+            spinAveEl.textContent = '0';
+            shotCountEl.textContent = '0';
+            distValEl.textContent = '0.0';
+            netValEl.textContent = '0';
+            courtJudgeEl.textContent = '-';
             courtJudgeEl.className = 'judgement in-court';
-            
-            cntForeEl.innerText = '0';
-            cntBackEl.innerText = '0';
-            cntServeEl.innerText = '0';
-            cntSmashEl.innerText = '0';
-            
-            strokeTypeBadge.innerText = '--';
+
+            cntForeEl.textContent = '0';
+            cntBackEl.textContent = '0';
+            cntServeEl.textContent = '0';
+            cntSmashEl.textContent = '0';
+
+            strokeTypeBadge.textContent = '--';
             strokeTypeBadge.className = 'stroke-badge type-unknown';
 
             exportBtn.style.display = "none";
+            shareBtn.style.display = "none";
             switchToRealtimeGraph();
         });
 
+        // 📡 BLE 接続
         connectBtn.addEventListener('click', async () => {
             if (!navigator.bluetooth) {
-                alert("Web Bluetooth APIに対応していません。");
+                alert("Web Bluetooth APIに対応していません（Bluefyや対応ブラウザをご利用ください）。");
                 return;
             }
 
             try {
-                statusText.innerText = "デバイスを検索中...";
+                statusText.textContent = "ステータス: デバイスを検索中...";
                 const device = await navigator.bluetooth.requestDevice({
                     acceptAllDevices: true,
                     optionalServices: [SERVICE_UUID, BATTERY_SERVICE_UUID]
                 });
 
-                statusText.innerText = "接続中...";
+                statusText.textContent = "ステータス: 接続中...";
                 const server = await device.gatt.connect();
 
                 const service = await server.getPrimaryService(SERVICE_UUID);
@@ -317,64 +570,59 @@
                 try {
                     const batteryService = await server.getPrimaryService(BATTERY_SERVICE_UUID);
                     const batteryChar = await batteryService.getCharacteristic(BATTERY_LEVEL_UUID);
-                    
+
                     const initialValue = await batteryChar.readValue();
                     updateBatteryUI(initialValue.getUint8(0));
 
                     await batteryChar.startNotifications();
                     batteryChar.addEventListener('characteristicvaluechanged', (e) => {
-                        const level = e.target.value.getUint8(0);
-                        updateBatteryUI(level);
+                        updateBatteryUI(e.target.value.getUint8(0));
                     });
                 } catch (battErr) {
-                    console.warn("バッテリー取得失敗:", battErr);
-                    batteryStatusEl.innerText = "未対応";
+                    batteryStatusEl.textContent = "未対応";
                 }
 
-                statusText.innerText = "ステータス: 接続完了（テニス計測中）";
+                statusText.textContent = "ステータス: 接続完了（テニス計測中）";
                 connectBtn.disabled = true;
                 recBtn.disabled = false;
             } catch (error) {
-                console.error("BLE Error:", error);
-                let errMsg = error && error.message ? error.message : String(error);
-                statusText.innerText = "エラー: " + errMsg;
+                const errMsg = error && error.message ? error.message : String(error);
+                statusText.textContent = "エラー: " + errMsg;
             }
         });
 
         function updateBatteryUI(level) {
-            batteryValEl.innerText = level;
-            batteryStatusEl.innerText = "正常";
+            batteryValEl.textContent = level;
+            batteryStatusEl.textContent = "正常";
         }
 
         function handleData(event) {
             const value = event.target.value;
             const floats = new Float32Array(value.buffer);
 
-            const ax = floats[0], ay = floats[1], az = floats[2];
-            const gx = floats[3], gy = floats[4], gz = floats[5];
+            const ax = floats[0] || 0, ay = floats[1] || 0, az = floats[2] || 0;
+            const gx = floats[3] || 0, gy = floats[4] || 0, gz = floats[5] || 0;
 
-            // 1. ヘッドスピード（km/h）計算
             const gyroTotalDeg = Math.sqrt(gx * gx + gy * gy + gz * gz);
             const gyroSpeedKmh = (RACQUET_LENGTH * (gyroTotalDeg * Math.PI / 180.0)) * 3.6;
             const speedKmh = gyroSpeedKmh * 1.15;
 
-            // 2. スピン量計算
             const mainSpinDps = Math.max(Math.abs(gx), Math.abs(gy), Math.abs(gz));
             let spinRpm = 0;
 
             if (speedKmh > 10.0) {
-                const speedComponent = speedKmh * 22.0; 
-                const spinRatio = (mainSpinDps / 2000.0);
+                const speedComponent = speedKmh * 22.0;
+                const spinRatio = mainSpinDps / 2000.0;
                 spinRpm = speedComponent * (0.6 + spinRatio * 0.7);
             } else {
                 spinRpm = (mainSpinDps / 6.0) * 2.8;
             }
 
-            // リアルタイム表示更新
-            speedValEl.innerText = speedKmh.toFixed(1);
-            spinValEl.innerText = Math.round(spinRpm);
+            if (!isSleeping) {
+                speedValEl.textContent = speedKmh.toFixed(1);
+                spinValEl.textContent = Math.round(spinRpm);
+            }
 
-            // 🎯 スイング判定 ＆ ピーク検出（IMUセンサー値も記録）
             if (speedKmh > SWING_THRESHOLD) {
                 isSwinging = true;
                 if (speedKmh > currentSwingPeak.speed) {
@@ -388,8 +636,7 @@
                 currentSwingPeak = { speed: 0, spin: 0, ax: 0, ay: 0, az: 0, gx: 0, gy: 0, gz: 0 };
             }
 
-            // リアルタイムグラフの更新
-            if (!isHistoryView) {
+            if (!isHistoryView && !isSleeping) {
                 analyticsChart.data.datasets[0].data.push(speedKmh);
                 analyticsChart.data.datasets[1].data.push(spinRpm);
 
@@ -400,66 +647,39 @@
             }
         }
 
-        // 🎾 ショット種目の自動判定アルゴリズム
         function detectStrokeType(peak) {
-            // 頭上打点判定（頭の上にラケットを掲げると重力加速度 az または ay が反転）
             const isOverhead = (peak.az < -0.3 || peak.ay > 0.6);
-
             if (isOverhead) {
-                // スピードとスピンの勢いでサーブとスマッシュを振り分け
                 if (peak.speed > 55.0) {
                     return { code: "SERVE", label: "サーブ 🎾", class: "type-serve" };
-                } else {
-                    return { code: "SMASH", label: "スマッシュ 💥", class: "type-smash" };
                 }
-            } else {
-                // 身体の回転・旋回方向（gz）でフォア/バックを判定
-                if (peak.gz >= 0) {
-                    return { code: "FOREHAND", label: "フォア 🔴", class: "type-forehand" };
-                } else {
-                    return { code: "BACKHAND", label: "バック 🔵", class: "type-backhand" };
-                }
+                return { code: "SMASH", label: "スマッシュ 💥", class: "type-smash" };
             }
+            if (peak.gz >= 0) {
+                return { code: "FOREHAND", label: "フォア 🔴", class: "type-forehand" };
+            }
+            return { code: "BACKHAND", label: "バック 🔵", class: "type-backhand" };
         }
 
         function processImpact(peak) {
             const headSpeed = peak.speed;
             const spinRpm = peak.spin;
 
-            // 1. 種目の自動判定
             const stroke = detectStrokeType(peak);
             strokeCounts[stroke.code]++;
 
-            // UI更新: バッジ表示
-            strokeTypeBadge.innerText = stroke.label;
-            strokeTypeBadge.className = `stroke-badge ${stroke.class}`;
-
-            // 内訳カウント更新
-            cntForeEl.innerText = strokeCounts.FOREHAND;
-            cntBackEl.innerText = strokeCounts.BACKHAND;
-            cntServeEl.innerText = strokeCounts.SERVE;
-            cntSmashEl.innerText = strokeCounts.SMASH;
-
-            // 統計計算
             shotHistory.speeds.push(headSpeed);
             shotHistory.spins.push(spinRpm);
 
             const maxSpeed = Math.max(...shotHistory.speeds);
-            const aveSpeed = shotHistory.speeds.reduce((a,b)=>a+b,0) / shotHistory.speeds.length;
+            const aveSpeed = shotHistory.speeds.reduce((a, b) => a + b, 0) / shotHistory.speeds.length;
             const maxSpin = Math.max(...shotHistory.spins);
-            const aveSpin = shotHistory.spins.reduce((a,b)=>a+b,0) / shotHistory.spins.length;
+            const aveSpin = shotHistory.spins.reduce((a, b) => a + b, 0) / shotHistory.spins.length;
 
-            speedMaxEl.innerText = maxSpeed.toFixed(1);
-            speedAveEl.innerText = aveSpeed.toFixed(1);
-            spinMaxEl.innerText = Math.round(maxSpin);
-            spinAveEl.innerText = Math.round(aveSpin);
-            shotCountEl.innerText = shotHistory.speeds.length;
-
-            // 弾道演算
             const ballSpeedMps = (headSpeed * 1.35) / 3.6;
             const launchAngleRad = 11.0 * (Math.PI / 180.0);
             const g = 9.81;
-            const magnusAcc = (spinRpm / 1000.0) * 2.2; 
+            const magnusAcc = (spinRpm / 1000.0) * 2.2;
 
             let vx = ballSpeedMps * Math.cos(launchAngleRad);
             let vy = ballSpeedMps * Math.sin(launchAngleRad);
@@ -478,29 +698,39 @@
                 }
             }
 
-            distValEl.innerText = x.toFixed(1);
-            netValEl.innerText = Math.max(0, netClearanceCm).toFixed(0);
+            if (!isSleeping) {
+                strokeTypeBadge.textContent = stroke.label;
+                strokeTypeBadge.className = `stroke-badge ${stroke.class}`;
 
-            if (netClearanceCm > 0 && x <= 23.77) {
-                courtJudgeEl.innerText = "IN";
-                courtJudgeEl.className = "judgement in-court";
-            } else {
-                courtJudgeEl.innerText = "OUT";
-                courtJudgeEl.className = "judgement out-court";
+                cntForeEl.textContent = strokeCounts.FOREHAND;
+                cntBackEl.textContent = strokeCounts.BACKHAND;
+                cntServeEl.textContent = strokeCounts.SERVE;
+                cntSmashEl.textContent = strokeCounts.SMASH;
+
+                speedMaxEl.textContent = maxSpeed.toFixed(1);
+                speedAveEl.textContent = aveSpeed.toFixed(1);
+                spinMaxEl.textContent = Math.round(maxSpin);
+                spinAveEl.textContent = Math.round(aveSpin);
+                shotCountEl.textContent = shotHistory.speeds.length;
+
+                distValEl.textContent = x.toFixed(1);
+                netValEl.textContent = Math.max(0, netClearanceCm).toFixed(0);
+
+                if (netClearanceCm > 0 && x <= 23.77) {
+                    courtJudgeEl.textContent = "IN";
+                    courtJudgeEl.className = "judgement in-court";
+                } else {
+                    courtJudgeEl.textContent = "OUT";
+                    courtJudgeEl.className = "judgement out-court";
+                }
             }
 
-            // 🔴 ログ記録中であればデータ蓄積
-            if (isRecording && recStartTime) {
+            if (isRecording) {
                 const now = new Date();
-                const elapsedMs = now - recStartTime;
-                const elapsedMin = Math.floor(elapsedMs / 60000);
-                const elapsedSec = Math.floor((elapsedMs % 60000) / 1000);
-                const elapsedStr = `${elapsedMin.toString().padStart(2, '0')}:${elapsedSec.toString().padStart(2, '0')}`;
-                
+                const jstTimeStr = formatJstTime(now);
                 recordedShots.push({
-                    elapsedStr: elapsedStr,
-                    elapsedSec: Math.round(elapsedMs / 1000),
-                    timeStr: now.toLocaleTimeString(),
+                    timeStr: jstTimeStr,
+                    timestamp: now.getTime(),
                     type: stroke.code,
                     speed: headSpeed.toFixed(1),
                     spin: Math.round(spinRpm),
@@ -509,32 +739,41 @@
             }
         }
 
-        // 📈 記録したショットのタイムライン描画
-        function renderHistoryGraph() {
+        // 📈 記録・過去ログのタイムライン描画（横軸は実時刻 JST）
+        function renderHistoryGraph(shots = recordedShots) {
             isHistoryView = true;
-            
-            analyticsChart.data.labels = recordedShots.map(s => `${s.elapsedStr} (${s.type[0]})`);
-            analyticsChart.data.datasets[0].data = recordedShots.map(s => s.speed);
+            analyticsChart.data.labels = shots.map(s => `${s.timeStr} (${s.type[0]})`);
+            analyticsChart.data.datasets[0].data = shots.map(s => s.speed);
             analyticsChart.data.datasets[0].pointRadius = 5;
             analyticsChart.data.datasets[0].showLine = true;
 
-            analyticsChart.data.datasets[1].data = recordedShots.map(s => s.spin);
+            analyticsChart.data.datasets[1].data = shots.map(s => s.spin);
             analyticsChart.data.datasets[1].pointRadius = 5;
             analyticsChart.data.datasets[1].showLine = true;
 
-            analyticsChart.update();
+            if (!isSleeping) {
+                analyticsChart.update();
+            }
         }
 
         // 🔄 リアルタイムグラフ描画モードに戻す
         function switchToRealtimeGraph() {
             isHistoryView = false;
-            chartTitle.innerText = "リアルタイム・スイング解析";
+            chartTitle.textContent = "リアルタイム・スイング解析";
             analyticsChart.data.labels = Array(maxDataPoints).fill('');
             analyticsChart.data.datasets[0].data = [];
             analyticsChart.data.datasets[0].pointRadius = 0;
             analyticsChart.data.datasets[1].data = [];
             analyticsChart.data.datasets[1].pointRadius = 0;
-            analyticsChart.update();
+            if (!isSleeping) {
+                analyticsChart.update();
+            }
+        }
+
+        // 初期起動
+        if (checkPassword()) {
+            registerServiceWorkerSafely();
+            renderPastLogsList();
         }
     </script>
 </body>
