@@ -23,6 +23,9 @@
         .btn-share { background: #20c997; color: #111; }
         .btn-sleep { background: #495057; }
         .btn-sleep.active { background: #6610f2; }
+        .btn-view-switch { background: #0f766e; }
+        .btn-view-switch.active { background: #1d4ed8; }
+        .btn-test-dot { background: #10b981; }
         .btn-danger-sm { background: #dc3545; padding: 6px 10px; font-size: 12px; }
         .btn-view-sm { background: #007bff; padding: 6px 10px; font-size: 12px; }
 
@@ -53,14 +56,26 @@
         .panel-box h3 { margin-top: 0; text-align: center; }
         .rec-indicator { display: inline-block; width: 10px; height: 10px; background-color: #dc3545; border-radius: 50%; margin-right: 5px; animation: blink 1s infinite; }
         @keyframes blink { 0% { opacity: 1; } 50% { opacity: 0.2; } 100% { opacity: 1; } }
-        canvas { max-height: 280px; }
+        #analyticsChart { max-height: 280px; }
+
+        .court-options { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px; margin-bottom: 12px; font-size: 13px; }
+        .court-options label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+        .court-options select, .court-options input[type="text"] {
+            padding: 6px 10px; font-size: 13px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; color: #1e293b;
+        }
+        .court-canvas-wrap { display: flex; justify-content: center; }
+        #courtCanvas {
+            width: 100%; max-width: 520px; height: auto;
+            border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.12);
+            touch-action: manipulation; cursor: crosshair;
+        }
+        .court-stats { display: flex; flex-wrap: wrap; justify-content: space-around; gap: 10px; margin-top: 10px; font-size: 13px; color: #334155; }
 
         .history-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
         .history-item { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; font-size: 13px; }
         .history-actions { display: flex; gap: 6px; }
         .muted { color: #666; font-size: 13px; text-align: center; }
 
-        /* 休眠オーバーレイ */
         #sleepOverlay {
             display: none;
             position: fixed;
@@ -81,7 +96,6 @@
 </head>
 <body>
 
-    <!-- 💤 休眠モードオーバーレイ -->
     <div id="sleepOverlay">
         <h2>💤 休眠モード中</h2>
         <p id="sleepInfo">画面描画を抑えて待機しています（BLE接続は維持されます）。</p>
@@ -92,78 +106,109 @@
         <h1>🎾 XIAO Tennis Analytics Pro</h1>
         <p id="status">ステータス: 未接続</p>
 
-        <!-- 操作ボタンエリア -->
         <div class="controls">
             <button id="connectBtn" class="btn-connect">BLE 接続開始</button>
             <button id="recBtn" class="btn-rec-start" disabled>▶ 記録開始</button>
+            <button id="viewSwitchBtn" class="btn-view-switch">🗺 コート点々</button>
             <button id="exportBtn" class="btn-export" disabled>📥 CSV出力</button>
             <button id="shareBtn" class="btn-share" disabled>📤 CSV共有</button>
             <button id="sleepBtn" class="btn-sleep">💤 休眠</button>
             <button id="resetBtn" class="btn-reset">リセット</button>
         </div>
 
-        <div class="grid-container">
-            <!-- 🎯 ショット判定 ＆ ヘッドスピード -->
-            <div class="card">
-                <div class="card-title">種目 ＆ ヘッドスピード</div>
-                <div><span id="strokeTypeBadge" class="stroke-badge type-unknown">--</span></div>
-                <div class="card-main speed-color"><span id="speedVal">0.0</span><span style="font-size: 16px;"> km/h</span></div>
-                <div class="card-sub">
-                    <span>MAX: <b id="speedMax">0.0</b></span>
-                    <span>AVE: <b id="speedAve">0.0</b></span>
+        <!-- 通常ダッシュボード表示 -->
+        <div id="analyticsView">
+            <div class="grid-container">
+                <div class="card">
+                    <div class="card-title">種目 ＆ ヘッドスピード</div>
+                    <div><span id="strokeTypeBadge" class="stroke-badge type-unknown">--</span></div>
+                    <div class="card-main speed-color"><span id="speedVal">0.0</span><span style="font-size: 16px;"> km/h</span></div>
+                    <div class="card-sub">
+                        <span>MAX: <b id="speedMax">0.0</b></span>
+                        <span>AVE: <b id="speedAve">0.0</b></span>
+                    </div>
                 </div>
-            </div>
 
-            <!-- 🌀 スピン量 -->
-            <div class="card">
-                <div class="card-title">スピン量 (rpm)</div>
-                <div class="card-main spin-color" id="spinVal">0</div>
-                <div class="card-sub">
-                    <span>MAX: <b id="spinMax">0</b></span>
-                    <span>AVE: <b id="spinAve">0</b></span>
+                <div class="card">
+                    <div class="card-title">スピン量 (rpm)</div>
+                    <div class="card-main spin-color" id="spinVal">0</div>
+                    <div class="card-sub">
+                        <span>MAX: <b id="spinMax">0</b></span>
+                        <span>AVE: <b id="spinAve">0</b></span>
+                    </div>
                 </div>
-            </div>
 
-            <!-- 📏 飛距離 ＆ 種目内訳 -->
-            <div class="card">
-                <div class="card-title">推定飛距離 ＆ 内訳</div>
-                <div class="card-main dist-color"><span id="distVal">0.0</span><span style="font-size: 16px;"> m</span></div>
-                <div class="card-sub" style="flex-direction: column; gap: 3px;">
-                    <div>判定: <span id="courtJudge" class="judgement in-court">-</span> | 計 <b id="shotCount">0</b> 打</div>
-                    <div style="font-size:11px; color:#555;">
-                        F:<b id="cntFore">0</b> B:<b id="cntBack">0</b> S:<b id="cntServe">0</b> Sm:<b id="cntSmash">0</b>
+                <div class="card">
+                    <div class="card-title">推定飛距離 ＆ 内訳</div>
+                    <div class="card-main dist-color"><span id="distVal">0.0</span><span style="font-size: 16px;"> m</span></div>
+                    <div class="card-sub" style="flex-direction: column; gap: 3px;">
+                        <div>判定: <span id="courtJudge" class="judgement in-court">-</span> | 計 <b id="shotCount">0</b> 打</div>
+                        <div style="font-size:11px; color:#555;">
+                            F:<b id="cntFore">0</b> B:<b id="cntBack">0</b> S:<b id="cntServe">0</b> Sm:<b id="cntSmash">0</b>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-title">ネット上通過高さ (cm)</div>
+                    <div class="card-main net-color" id="netVal">0</div>
+                    <div class="card-sub">
+                        <span>ネット高: <b>91.4 cm</b></span>
+                        <span>クリアランス</span>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-title">バッテリー残量</div>
+                    <div class="card-main battery-color"><span id="batteryVal">--</span><span style="font-size: 20px;">%</span></div>
+                    <div class="card-sub">
+                        <span>電圧: <b id="batteryMv">--</b> mV</span>
+                        <span>状態: <b id="batteryStatus">未接続</b></span>
                     </div>
                 </div>
             </div>
 
-            <!-- 🕸️ ネットクリアランス -->
-            <div class="card">
-                <div class="card-title">ネット上通過高さ (cm)</div>
-                <div class="card-main net-color" id="netVal">0</div>
-                <div class="card-sub">
-                    <span>ネット高: <b>91.4 cm</b></span>
-                    <span>クリアランス</span>
-                </div>
-            </div>
-
-            <!-- 🔋 バッテリー残量 -->
-            <div class="card">
-                <div class="card-title">バッテリー残量</div>
-                <div class="card-main battery-color"><span id="batteryVal">--</span><span style="font-size: 20px;">%</span></div>
-                <div class="card-sub">
-                    <span>電圧: <b id="batteryMv">--</b> mV</span>
-                    <span>状態: <b id="batteryStatus">未接続</b></span>
-                </div>
+            <div class="panel-box">
+                <h3>📈 <span id="recDot" style="display:none;" class="rec-indicator"></span><span id="chartTitle">リアルタイム・スイング解析</span></h3>
+                <canvas id="analyticsChart"></canvas>
             </div>
         </div>
 
-        <!-- 📊 リアルタイム＆ショット履歴グラフ -->
-        <div class="panel-box">
-            <h3>📈 <span id="recDot" style="display:none;" class="rec-indicator"></span><span id="chartTitle">リアルタイム・スイング解析</span></h3>
-            <canvas id="analyticsChart"></canvas>
+        <!-- コート点々プロット表示 -->
+        <div id="courtView" class="panel-box" style="display:none;">
+            <h3>🗺 コート内 点々プロット（タップまたはスイング連動）</h3>
+            <div class="court-options">
+                <label>
+                    プロット方式:
+                    <select id="plotModeSelect">
+                        <option value="cycle">コート内を順次/推定プロット</option>
+                        <option value="tap">直前タップ位置に打つ</option>
+                    </select>
+                </label>
+                <label>
+                    <input type="checkbox" id="showLinesCheck" checked>
+                    点々を線でつなぐ
+                </label>
+                <label>
+                    メモ:
+                    <input type="text" id="memoInput" placeholder="例: フォア練習 / 前衛" style="width: 165px;">
+                </label>
+                <button id="addTestDotBtn" type="button" class="btn-test-dot">● テスト点々を追加</button>
+                <button id="clearCourtDotsBtn" type="button" class="btn-reset">点々を消去</button>
+            </div>
+
+            <div class="court-canvas-wrap">
+                <canvas id="courtCanvas" width="520" height="760"></canvas>
+            </div>
+
+            <div class="court-stats">
+                <span>点々数: <b id="dotCountEl">0</b></span>
+                <span>最新時刻(JST): <b id="lastDotTimeEl">--:--:--</b></span>
+                <span>最新座標: <b id="lastDotCoordEl">-, -</b></span>
+            </div>
         </div>
 
-        <!-- 📚 過去ログ一覧 -->
+        <!-- 過去ログ一覧 -->
         <div class="panel-box">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
                 <h3 style="margin:0;">📚 過去ログ</h3>
@@ -177,7 +222,7 @@
 
     <script>
         const SECRET_PASS = "tennis2026";
-        const STORAGE_KEY = "xiao_tennis_past_logs_v1";
+        const STORAGE_KEY = "xiao_tennis_past_logs_v2";
 
         const SERVICE_UUID = '19b10000-e8f2-537e-4f6c-d104768a1214';
         const CHARACTERISTIC_UUID = '19b10001-e8f2-537e-4f6c-d104768a1214';
@@ -186,6 +231,9 @@
 
         const connectBtn = document.getElementById('connectBtn');
         const recBtn = document.getElementById('recBtn');
+        const viewSwitchBtn = document.getElementById('viewSwitchBtn');
+        const analyticsView = document.getElementById('analyticsView');
+        const courtView = document.getElementById('courtView');
         const exportBtn = document.getElementById('exportBtn');
         const shareBtn = document.getElementById('shareBtn');
         const sleepBtn = document.getElementById('sleepBtn');
@@ -219,12 +267,41 @@
         const cntServeEl = document.getElementById('cntServe');
         const cntSmashEl = document.getElementById('cntSmash');
 
+        const plotModeSelect = document.getElementById('plotModeSelect');
+        const showLinesCheck = document.getElementById('showLinesCheck');
+        const memoInput = document.getElementById('memoInput');
+        const addTestDotBtn = document.getElementById('addTestDotBtn');
+        const clearCourtDotsBtn = document.getElementById('clearCourtDotsBtn');
+        const courtCanvas = document.getElementById('courtCanvas');
+        const courtCtx = courtCanvas.getContext('2d');
+        const dotCountEl = document.getElementById('dotCountEl');
+        const lastDotTimeEl = document.getElementById('lastDotTimeEl');
+        const lastDotCoordEl = document.getElementById('lastDotCoordEl');
+
         const RACQUET_LENGTH = 0.65;
         const SWING_THRESHOLD = 15.0;
         const PEAK_SETTLE_MS = 350;
         const MAX_SPEED_KMH = 180.0;
         const MAX_SPIN_RPM = 4500;
         const maxDataPoints = 40;
+
+        const PAD_X = 50;
+        const PAD_Y = 45;
+        const COURT_W = courtCanvas.width - PAD_X * 2;
+        const COURT_H = courtCanvas.height - PAD_Y * 2;
+
+        const SAMPLE_POSITIONS = [
+            { nx: 0.50, ny: 0.86, label: 'BASELINE_C' },
+            { nx: 0.22, ny: 0.76, label: 'BASELINE_L' },
+            { nx: 0.78, ny: 0.72, label: 'BASELINE_R' },
+            { nx: 0.35, ny: 0.58, label: 'SERVICE_L' },
+            { nx: 0.65, ny: 0.56, label: 'SERVICE_R' },
+            { nx: 0.52, ny: 0.32, label: 'NET_APPROACH' }
+        ];
+
+        let isCourtMode = false;
+        let courtDots = [];
+        let samplePosIdx = 0;
 
         let shotHistory = { speeds: [], spins: [], times: [], types: [], dists: [], netCms: [] };
         let strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
@@ -239,6 +316,25 @@
         let isHistoryView = false;
         let isSleeping = false;
         let wakeLockSentinel = null;
+
+        // 画面切替（通常解析 ⇔ コート点々）
+        viewSwitchBtn.addEventListener('click', () => {
+            isCourtMode = !isCourtMode;
+            if (isCourtMode) {
+                analyticsView.style.display = 'none';
+                courtView.style.display = 'block';
+                viewSwitchBtn.textContent = '📊 スイング解析';
+                viewSwitchBtn.classList.add('active');
+                drawCourt();
+            } else {
+                courtView.style.display = 'none';
+                analyticsView.style.display = 'block';
+                viewSwitchBtn.textContent = '🗺 コート点々';
+                viewSwitchBtn.classList.remove('active');
+                syncSpeedAxisMax();
+                analyticsChart.update();
+            }
+        });
 
         function clampSpeed(val) {
             const n = Number(val);
@@ -305,6 +401,160 @@
             const d = parts.find(p => p.type === 'day')?.value || '01';
             return `${y}-${m}-${d}`;
         }
+
+        function normalizedToMeters(nx, ny) {
+            const xM = ((nx - 0.5) * 10.97).toFixed(2);
+            const yM = (ny * 23.77).toFixed(2);
+            return { xM, yM };
+        }
+
+        function drawCourt() {
+            courtCtx.clearRect(0, 0, courtCanvas.width, courtCanvas.height);
+
+            courtCtx.fillStyle = '#2563eb';
+            courtCtx.fillRect(0, 0, courtCanvas.width, courtCanvas.height);
+
+            courtCtx.fillStyle = '#1d4ed8';
+            courtCtx.fillRect(PAD_X, PAD_Y, COURT_W, COURT_H);
+
+            courtCtx.strokeStyle = '#ffffff';
+            courtCtx.lineWidth = 3;
+            courtCtx.strokeRect(PAD_X, PAD_Y, COURT_W, COURT_H);
+
+            const netY = PAD_Y + COURT_H * 0.5;
+            courtCtx.strokeStyle = '#f8fafc';
+            courtCtx.lineWidth = 4;
+            courtCtx.beginPath();
+            courtCtx.moveTo(PAD_X - 18, netY);
+            courtCtx.lineTo(PAD_X + COURT_W + 18, netY);
+            courtCtx.stroke();
+
+            const srvOffset = COURT_H * 0.27;
+            const topSrvY = netY - srvOffset;
+            const botSrvY = netY + srvOffset;
+            courtCtx.strokeStyle = '#ffffff';
+            courtCtx.lineWidth = 2.5;
+            courtCtx.beginPath();
+            courtCtx.moveTo(PAD_X, topSrvY);
+            courtCtx.lineTo(PAD_X + COURT_W, topSrvY);
+            courtCtx.moveTo(PAD_X, botSrvY);
+            courtCtx.lineTo(PAD_X + COURT_W, botSrvY);
+            courtCtx.moveTo(PAD_X + COURT_W * 0.5, topSrvY);
+            courtCtx.lineTo(PAD_X + COURT_W * 0.5, botSrvY);
+            courtCtx.stroke();
+
+            if (showLinesCheck.checked && courtDots.length > 1) {
+                courtCtx.strokeStyle = 'rgba(254, 240, 138, 0.5)';
+                courtCtx.lineWidth = 1.5;
+                courtCtx.beginPath();
+                courtDots.forEach((d, idx) => {
+                    const px = PAD_X + d.nx * COURT_W;
+                    const py = PAD_Y + d.ny * COURT_H;
+                    if (idx === 0) courtCtx.moveTo(px, py);
+                    else courtCtx.lineTo(px, py);
+                });
+                courtCtx.stroke();
+            }
+
+            const total = courtDots.length;
+            courtDots.forEach((d, idx) => {
+                const ageRatio = total > 1 ? idx / (total - 1) : 1;
+                const radius = 5 + ageRatio * 5;
+                const alpha = 0.35 + ageRatio * 0.65;
+                const px = PAD_X + d.nx * COURT_W;
+                const py = PAD_Y + d.ny * COURT_H;
+
+                courtCtx.beginPath();
+                courtCtx.arc(px, py, radius, 0, Math.PI * 2);
+                courtCtx.fillStyle = idx === total - 1
+                    ? 'rgba(250, 204, 21, 0.98)'
+                    : `rgba(251, 146, 60, ${alpha.toFixed(2)})`;
+                courtCtx.fill();
+                courtCtx.lineWidth = idx === total - 1 ? 2.5 : 1.2;
+                courtCtx.strokeStyle = '#0f172a';
+                courtCtx.stroke();
+            });
+
+            dotCountEl.textContent = String(total);
+            if (total > 0) {
+                const latest = courtDots[total - 1];
+                lastDotTimeEl.textContent = latest.timeStr;
+                lastDotCoordEl.textContent = `(${latest.xM}m, ${latest.yM}m)`;
+            } else {
+                lastDotTimeEl.textContent = '--:--:--';
+                lastDotCoordEl.textContent = '-, -';
+            }
+        }
+
+        function addCourtDot(nx, ny, sourceLabel = 'TAP', speed = 0, spin = 0, timeStr = formatJstTime()) {
+            const clampedX = Math.max(0.02, Math.min(0.98, nx));
+            const clampedY = Math.max(0.02, Math.min(0.98, ny));
+            const { xM, yM } = normalizedToMeters(clampedX, clampedY);
+
+            courtDots.push({
+                timeStr,
+                nx: Number(clampedX.toFixed(3)),
+                ny: Number(clampedY.toFixed(3)),
+                xM,
+                yM,
+                source: sourceLabel,
+                speed: Number(speed).toFixed(1),
+                spin: Math.round(spin),
+                memo: memoInput.value.trim()
+            });
+
+            if (isCourtMode && !isSleeping) {
+                drawCourt();
+            }
+        }
+
+        function recordSwingToCourt(strokeCode, headSpeed, spinRpm, jstTimeStr) {
+            if (plotModeSelect.value === 'tap' && courtDots.length > 0) {
+                const last = courtDots[courtDots.length - 1];
+                addCourtDot(last.nx, last.ny, strokeCode, headSpeed, spinRpm, jstTimeStr);
+            } else {
+                const pos = SAMPLE_POSITIONS[samplePosIdx % SAMPLE_POSITIONS.length];
+                samplePosIdx++;
+                const jx = (Math.random() - 0.5) * 0.04;
+                const jy = (Math.random() - 0.5) * 0.04;
+                addCourtDot(pos.nx + jx, pos.ny + jy, `${strokeCode}_${pos.label}`, headSpeed, spinRpm, jstTimeStr);
+            }
+        }
+
+        courtCanvas.addEventListener('click', (e) => {
+            const rect = courtCanvas.getBoundingClientRect();
+            const scaleX = courtCanvas.width / rect.width;
+            const scaleY = courtCanvas.height / rect.height;
+            const cx = (e.clientX - rect.left) * scaleX;
+            const cy = (e.clientY - rect.top) * scaleY;
+
+            const nx = (cx - PAD_X) / COURT_W;
+            const ny = (cy - PAD_Y) / COURT_H;
+            if (nx >= -0.05 && nx <= 1.05 && ny >= -0.05 && ny <= 1.05) {
+                addCourtDot(nx, ny, 'TAP');
+            }
+        });
+
+        addTestDotBtn.addEventListener('click', () => {
+            const pos = SAMPLE_POSITIONS[samplePosIdx % SAMPLE_POSITIONS.length];
+            samplePosIdx++;
+            addCourtDot(
+                pos.nx + (Math.random() - 0.5) * 0.05,
+                pos.ny + (Math.random() - 0.5) * 0.05,
+                pos.label,
+                70 + Math.random() * 35,
+                900 + Math.random() * 900
+            );
+        });
+
+        clearCourtDotsBtn.addEventListener('click', () => {
+            courtDots = [];
+            drawCourt();
+        });
+
+        showLinesCheck.addEventListener('change', () => {
+            if (isCourtMode) drawCourt();
+        });
 
         function checkPassword() {
             try {
@@ -381,8 +631,12 @@
             } else {
                 sleepOverlay.classList.remove('active');
                 sleepBtn.classList.remove('active');
-                syncSpeedAxisMax();
-                analyticsChart.update();
+                if (isCourtMode) {
+                    drawCourt();
+                } else {
+                    syncSpeedAxisMax();
+                    analyticsChart.update();
+                }
                 if ('wakeLock' in navigator && navigator.wakeLock && document.visibilityState === 'visible') {
                     try {
                         wakeLockSentinel = await navigator.wakeLock.request('screen');
@@ -404,6 +658,14 @@
                     : simulateTrajectory(sp, rp);
                 csv += `${idx + 1},${s.timeStr},${s.type},${sp.toFixed(1)},${rp},${sim.dist.toFixed(1)},${sim.netCm}\n`;
             });
+
+            if (courtDots.length > 0) {
+                csv += "\nコート点々ログ\nNo,実時刻(JST),位置/種別,X座標(m),Y座標(m),速度(km/h),スピン(rpm),メモ\n";
+                courtDots.forEach((d, i) => {
+                    const safeMemo = `"${(d.memo || '').replace(/"/g, '""')}"`;
+                    csv += `${i + 1},${d.timeStr},${d.source},${d.xM},${d.yM},${d.speed},${d.spin},${safeMemo}\n`;
+                });
+            }
             return csv;
         }
 
@@ -414,13 +676,13 @@
         }
 
         exportBtn.addEventListener('click', () => {
-            if (!activeCsvShots || activeCsvShots.length === 0) return;
-            const csvText = buildCsvString(activeCsvShots);
+            if ((!activeCsvShots || activeCsvShots.length === 0) && courtDots.length === 0) return;
+            const csvText = buildCsvString(activeCsvShots || []);
             const blob = new Blob(["\uFEFF" + csvText], { type: 'text/csv;charset=utf-8;' });
             const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
             link.href = url;
-            link.download = getCsvFilename(activeCsvShots);
+            link.download = getCsvFilename(activeCsvShots || []);
             document.body.appendChild(link);
             link.click();
             document.body.removeChild(link);
@@ -428,16 +690,16 @@
         });
 
         shareBtn.addEventListener('click', async () => {
-            if (!activeCsvShots || activeCsvShots.length === 0) return;
-            const csvText = buildCsvString(activeCsvShots);
-            const fileName = getCsvFilename(activeCsvShots);
+            if ((!activeCsvShots || activeCsvShots.length === 0) && courtDots.length === 0) return;
+            const csvText = buildCsvString(activeCsvShots || []);
+            const fileName = getCsvFilename(activeCsvShots || []);
 
             try {
                 const file = new File(["\uFEFF" + csvText], fileName, { type: 'text/csv' });
                 if (navigator.canShare && navigator.canShare({ files: [file] })) {
                     await navigator.share({
                         title: fileName,
-                        text: `XIAO Tennis ログ (${activeCsvShots.length}打)`,
+                        text: `XIAO Tennis ログ (${(activeCsvShots || []).length}打 / ${courtDots.length}点)`,
                         files: [file]
                     });
                     return;
@@ -482,7 +744,8 @@
                 startTime: shots[0].timeStr,
                 endTime: shots[shots.length - 1].timeStr,
                 count: shots.length,
-                shots: shots
+                shots: shots,
+                dots: courtDots.slice()
             };
             logs.unshift(entry);
             savePastLogs(logs);
@@ -577,8 +840,10 @@
                 const item = document.createElement('div');
                 item.className = 'history-item';
 
+                const dotCount = Array.isArray(log.dots) ? log.dots.length : 0;
                 const info = document.createElement('div');
-                info.innerHTML = `<b>${log.dateStr}</b> ${log.startTime} 〜 ${log.endTime}（JST） / <b>${log.count}</b> 打`;
+                info.innerHTML = `<b>${log.dateStr}</b> ${log.startTime} 〜 ${log.endTime}（JST） / <b>${log.count}</b> 打` +
+                    (dotCount > 0 ? ` / <b>${dotCount}</b> 点` : '');
 
                 const actions = document.createElement('div');
                 actions.className = 'history-actions';
@@ -588,10 +853,12 @@
                 viewBtn.textContent = '表示・CSV';
                 viewBtn.addEventListener('click', () => {
                     activeCsvShots = Array.isArray(log.shots) ? log.shots : [];
-                    setCsvButtonsEnabled(activeCsvShots.length > 0);
+                    courtDots = Array.isArray(log.dots) ? log.dots.slice() : [];
+                    setCsvButtonsEnabled(activeCsvShots.length > 0 || courtDots.length > 0);
                     applyShotsSummaryToCards(activeCsvShots, { updateTrajectoryAvg: true });
                     chartTitle.textContent = `過去ログ（${log.dateStr} ${log.startTime}〜${log.endTime} / 全${log.count}打・平均表示）`;
                     renderHistoryGraph(activeCsvShots);
+                    drawCourt();
                 });
 
                 const delBtn = document.createElement('button');
@@ -639,8 +906,10 @@
             if (!isRecording) {
                 isRecording = true;
                 recordedShots = [];
+                courtDots = [];
                 activeCsvShots = [];
                 setCsvButtonsEnabled(false);
+                drawCourt();
 
                 recBtn.textContent = "⏹ 記録終了";
                 recBtn.className = "btn-rec-stop";
@@ -662,13 +931,14 @@
                     ? recordedShots.slice()
                     : buildFallbackShotsFromHistory();
 
-                if (finalShots.length > 0) {
+                if (finalShots.length > 0 || courtDots.length > 0) {
                     activeCsvShots = finalShots;
                     setCsvButtonsEnabled(true);
                     saveCurrentSessionToPastLogs(activeCsvShots);
                     applyShotsSummaryToCards(activeCsvShots, { updateTrajectoryAvg: true });
                     chartTitle.textContent = `プレイログ結果（全 ${activeCsvShots.length} 打 / JST・平均表示）`;
                     renderHistoryGraph(activeCsvShots);
+                    drawCourt();
                 } else {
                     setCsvButtonsEnabled(false);
                     chartTitle.textContent = "プレイログ結果（0 打）";
@@ -686,6 +956,7 @@
             shotHistory = { speeds: [], spins: [], times: [], types: [], dists: [], netCms: [] };
             strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
             recordedShots = [];
+            courtDots = [];
             activeCsvShots = [];
             isSwinging = false;
             currentSwingPeak = null;
@@ -698,6 +969,7 @@
 
             setCsvButtonsEnabled(false);
             switchToRealtimeGraph();
+            drawCourt();
         });
 
         connectBtn.addEventListener('click', async () => {
@@ -827,7 +1099,7 @@
             speedKmh = clampSpeed(speedKmh);
             spinRpm = clampSpin(spinRpm);
 
-            if (!isSleeping) {
+            if (!isSleeping && !isCourtMode) {
                 speedValEl.textContent = speedKmh.toFixed(1);
                 spinValEl.textContent = Math.round(spinRpm);
             }
@@ -849,7 +1121,7 @@
                 }
             }
 
-            if (!isHistoryView && !isSleeping) {
+            if (!isHistoryView && !isSleeping && !isCourtMode) {
                 analyticsChart.data.labels.push(jstNowStr);
                 analyticsChart.data.datasets[0].data.push(speedKmh);
                 analyticsChart.data.datasets[1].data.push(spinRpm);
@@ -902,6 +1174,8 @@
             shotHistory.types.push(stroke.code);
             shotHistory.dists.push(sim.dist);
             shotHistory.netCms.push(netCmVal);
+
+            recordSwingToCourt(stroke.code, headSpeed, spinRpm, jstTimeStr);
 
             const maxSpeed = Math.max(...shotHistory.speeds);
             const aveSpeed = shotHistory.speeds.reduce((a, b) => a + b, 0) / shotHistory.speeds.length;
@@ -979,6 +1253,7 @@
 
         if (checkPassword()) {
             registerServiceWorkerSafely();
+            drawCourt();
             renderPastLogsList();
         }
     </script>
