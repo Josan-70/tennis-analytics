@@ -26,6 +26,8 @@
         .btn-view-switch { background: #0f766e; }
         .btn-view-switch.active { background: #1d4ed8; }
         .btn-test-dot { background: #10b981; }
+        .btn-memo-apply { background: #f59e0b; color: #111; padding: 7px 12px; font-size: 12px; }
+        .btn-memo-sm { background: #f59e0b; color: #111; padding: 6px 10px; font-size: 12px; }
         .btn-danger-sm { background: #dc3545; padding: 6px 10px; font-size: 12px; }
         .btn-view-sm { background: #007bff; padding: 6px 10px; font-size: 12px; }
 
@@ -58,10 +60,10 @@
         @keyframes blink { 0% { opacity: 1; } 50% { opacity: 0.2; } 100% { opacity: 1; } }
         #analyticsChart { max-height: 280px; }
 
-        .court-options { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px; margin-bottom: 12px; font-size: 13px; }
+        .court-options { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 13px; }
         .court-options label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
         .court-options select, .court-options input[type="text"] {
-            padding: 6px 10px; font-size: 13px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; color: #1e293b;
+            padding: 7px 10px; font-size: 13px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; color: #1e293b;
         }
         .court-canvas-wrap { display: flex; justify-content: center; }
         #courtCanvas {
@@ -73,7 +75,8 @@
 
         .history-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
         .history-item { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; font-size: 13px; }
-        .history-actions { display: flex; gap: 6px; }
+        .history-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+        .memo-badge { display: inline-block; background: #fef3c7; color: #92400e; border: 1px solid #fde68a; padding: 2px 8px; border-radius: 6px; font-size: 12px; margin-left: 6px; }
         .muted { color: #666; font-size: 13px; text-align: center; }
 
         #sleepOverlay {
@@ -190,9 +193,20 @@
                     点々を線でつなぐ
                 </label>
                 <label>
-                    メモ:
-                    <input type="text" id="memoInput" placeholder="例: フォア練習 / 前衛" style="width: 165px;">
+                    メモ選択:
+                    <select id="memoSelect">
+                        <option value="">（なし）</option>
+                        <option value="素振り（コート外）">素振り（コート外）</option>
+                        <option value="サーブ（サービス）">サーブ（サービス）</option>
+                        <option value="ボレー（前衛）">ボレー（前衛）</option>
+                        <option value="ストローク（後衛）">ストローク（後衛）</option>
+                        <option value="ラリー">ラリー</option>
+                        <option value="マッチ練習">マッチ練習</option>
+                        <option value="__CUSTOM__">自由入力...</option>
+                    </select>
                 </label>
+                <input type="text" id="memoInput" placeholder="補足・自由メモ" style="width: 150px;">
+                <button id="applyMemoNowBtn" type="button" class="btn-memo-apply">現在ログへ反映</button>
                 <button id="addTestDotBtn" type="button" class="btn-test-dot">● テスト点々を追加</button>
                 <button id="clearCourtDotsBtn" type="button" class="btn-reset">点々を消去</button>
             </div>
@@ -269,7 +283,9 @@
 
         const plotModeSelect = document.getElementById('plotModeSelect');
         const showLinesCheck = document.getElementById('showLinesCheck');
+        const memoSelect = document.getElementById('memoSelect');
         const memoInput = document.getElementById('memoInput');
+        const applyMemoNowBtn = document.getElementById('applyMemoNowBtn');
         const addTestDotBtn = document.getElementById('addTestDotBtn');
         const clearCourtDotsBtn = document.getElementById('clearCourtDotsBtn');
         const courtCanvas = document.getElementById('courtCanvas');
@@ -313,11 +329,59 @@
         let isRecording = false;
         let recordedShots = [];
         let activeCsvShots = [];
+        let selectedLogId = null;
         let isHistoryView = false;
         let isSleeping = false;
         let wakeLockSentinel = null;
 
-        // 画面切替（通常解析 ⇔ コート点々）
+        function getActiveMemoText() {
+            const customText = memoInput.value.trim();
+            if (memoSelect.value === '__CUSTOM__') {
+                return customText;
+            }
+            if (memoSelect.value) {
+                return customText ? `${memoSelect.value}（${customText}）` : memoSelect.value;
+            }
+            return customText;
+        }
+
+        function syncMemoControlsFromText(memoText) {
+            const trimmed = String(memoText || '').trim();
+            const presetValues = Array.from(memoSelect.options)
+                .map(o => o.value)
+                .filter(v => v && v !== '__CUSTOM__');
+
+            if (!trimmed) {
+                memoSelect.value = '';
+                memoInput.value = '';
+                return;
+            }
+
+            if (presetValues.includes(trimmed)) {
+                memoSelect.value = trimmed;
+                memoInput.value = '';
+                return;
+            }
+
+            const matchedPreset = presetValues.find(p => trimmed.startsWith(p + '（') && trimmed.endsWith('）'));
+            if (matchedPreset) {
+                memoSelect.value = matchedPreset;
+                memoInput.value = trimmed.slice(matchedPreset.length + 1, -1);
+                return;
+            }
+
+            memoSelect.value = '__CUSTOM__';
+            memoInput.value = trimmed;
+        }
+
+        memoSelect.addEventListener('change', () => {
+            if (memoSelect.value === '__CUSTOM__') {
+                memoInput.focus();
+                return;
+            }
+            applyMemoToActiveData(getActiveMemoText());
+        });
+
         viewSwitchBtn.addEventListener('click', () => {
             isCourtMode = !isCourtMode;
             if (isCourtMode) {
@@ -500,7 +564,7 @@
                 source: sourceLabel,
                 speed: Number(speed).toFixed(1),
                 spin: Math.round(spin),
-                memo: memoInput.value.trim()
+                memo: getActiveMemoText()
             });
 
             if (isCourtMode && !isSleeping) {
@@ -520,6 +584,32 @@
                 addCourtDot(pos.nx + jx, pos.ny + jy, `${strokeCode}_${pos.label}`, headSpeed, spinRpm, jstTimeStr);
             }
         }
+
+        function applyMemoToActiveData(newMemo) {
+            const trimmed = (newMemo || '').trim();
+            courtDots.forEach(d => { d.memo = trimmed; });
+            recordedShots.forEach(s => { s.memo = trimmed; });
+            if (Array.isArray(activeCsvShots)) {
+                activeCsvShots.forEach(s => { s.memo = trimmed; });
+            }
+
+            if (selectedLogId) {
+                const logs = loadPastLogs();
+                const target = logs.find(x => x.id === selectedLogId);
+                if (target) {
+                    target.memo = trimmed;
+                    if (Array.isArray(target.dots)) target.dots.forEach(d => { d.memo = trimmed; });
+                    if (Array.isArray(target.shots)) target.shots.forEach(s => { s.memo = trimmed; });
+                    savePastLogs(logs);
+                    renderPastLogsList();
+                }
+            }
+        }
+
+        applyMemoNowBtn.addEventListener('click', () => {
+            applyMemoToActiveData(getActiveMemoText());
+            alert('現在のログ・点々にメモを反映しました。');
+        });
 
         courtCanvas.addEventListener('click', (e) => {
             const rect = courtCanvas.getBoundingClientRect();
@@ -649,20 +739,24 @@
         wakeBtn.addEventListener('click', () => setSleepMode(false));
 
         function buildCsvString(shots) {
-            let csv = "No,実時刻(JST),種別,ヘッドスピード(km/h),スピン量(rpm),推定飛距離(m),ネット上通過高さ(cm)\n";
+            const fallbackMemo = getActiveMemoText();
+            let csv = "No,実時刻(JST),種別,ヘッドスピード(km/h),スピン量(rpm),推定飛距離(m),ネット上通過高さ(cm),メモ\n";
             shots.forEach((s, idx) => {
                 const sp = clampSpeed(s.speed);
                 const rp = Math.round(clampSpin(s.spin));
                 const sim = (s.dist !== undefined && s.netCm !== undefined)
                     ? { dist: Number(s.dist) || 0, netCm: Math.round(Number(s.netCm) || 0) }
                     : simulateTrajectory(sp, rp);
-                csv += `${idx + 1},${s.timeStr},${s.type},${sp.toFixed(1)},${rp},${sim.dist.toFixed(1)},${sim.netCm}\n`;
+                const memoVal = s.memo !== undefined ? s.memo : fallbackMemo;
+                const safeMemo = `"${String(memoVal || '').replace(/"/g, '""')}"`;
+                csv += `${idx + 1},${s.timeStr},${s.type},${sp.toFixed(1)},${rp},${sim.dist.toFixed(1)},${sim.netCm},${safeMemo}\n`;
             });
 
             if (courtDots.length > 0) {
                 csv += "\nコート点々ログ\nNo,実時刻(JST),位置/種別,X座標(m),Y座標(m),速度(km/h),スピン(rpm),メモ\n";
                 courtDots.forEach((d, i) => {
-                    const safeMemo = `"${(d.memo || '').replace(/"/g, '""')}"`;
+                    const memoVal = d.memo !== undefined ? d.memo : fallbackMemo;
+                    const safeMemo = `"${String(memoVal || '').replace(/"/g, '""')}"`;
                     csv += `${i + 1},${d.timeStr},${d.source},${d.xM},${d.yM},${d.speed},${d.spin},${safeMemo}\n`;
                 });
             }
@@ -738,15 +832,19 @@
             if (!shots || shots.length === 0) return;
             const now = new Date();
             const logs = loadPastLogs();
+            const currentMemo = getActiveMemoText();
+            const newId = String(now.getTime());
             const entry = {
-                id: String(now.getTime()),
+                id: newId,
                 dateStr: formatJstDate(now),
                 startTime: shots[0].timeStr,
                 endTime: shots[shots.length - 1].timeStr,
                 count: shots.length,
+                memo: currentMemo,
                 shots: shots,
                 dots: courtDots.slice()
             };
+            selectedLogId = newId;
             logs.unshift(entry);
             savePastLogs(logs);
             renderPastLogsList();
@@ -828,6 +926,14 @@
             }
         }
 
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
         function renderPastLogsList() {
             const logs = loadPastLogs();
             if (logs.length === 0) {
@@ -841,9 +947,11 @@
                 item.className = 'history-item';
 
                 const dotCount = Array.isArray(log.dots) ? log.dots.length : 0;
+                const logMemo = (log.memo !== undefined ? log.memo : (log.dots && log.dots[0] && log.dots[0].memo) || '').trim();
                 const info = document.createElement('div');
                 info.innerHTML = `<b>${log.dateStr}</b> ${log.startTime} 〜 ${log.endTime}（JST） / <b>${log.count}</b> 打` +
-                    (dotCount > 0 ? ` / <b>${dotCount}</b> 点` : '');
+                    (dotCount > 0 ? ` / <b>${dotCount}</b> 点` : '') +
+                    (logMemo ? `<span class="memo-badge">📝 ${escapeHtml(logMemo)}</span>` : '');
 
                 const actions = document.createElement('div');
                 actions.className = 'history-actions';
@@ -852,8 +960,10 @@
                 viewBtn.className = 'btn-view-sm';
                 viewBtn.textContent = '表示・CSV';
                 viewBtn.addEventListener('click', () => {
+                    selectedLogId = log.id;
                     activeCsvShots = Array.isArray(log.shots) ? log.shots : [];
                     courtDots = Array.isArray(log.dots) ? log.dots.slice() : [];
+                    syncMemoControlsFromText(logMemo);
                     setCsvButtonsEnabled(activeCsvShots.length > 0 || courtDots.length > 0);
                     applyShotsSummaryToCards(activeCsvShots, { updateTrajectoryAvg: true });
                     chartTitle.textContent = `過去ログ（${log.dateStr} ${log.startTime}〜${log.endTime} / 全${log.count}打・平均表示）`;
@@ -861,16 +971,46 @@
                     drawCourt();
                 });
 
+                const editMemoBtn = document.createElement('button');
+                editMemoBtn.className = 'btn-memo-sm';
+                editMemoBtn.textContent = 'メモ編集';
+                editMemoBtn.addEventListener('click', () => {
+                    const currentVal = (log.memo !== undefined ? log.memo : (log.dots && log.dots[0] && log.dots[0].memo) || '').trim();
+                    const nextVal = prompt('練習内容などのメモを入力・追記してください:', currentVal);
+                    if (nextVal === null) return;
+                    const trimmed = nextVal.trim();
+
+                    const allLogs = loadPastLogs();
+                    const target = allLogs.find(x => x.id === log.id);
+                    if (target) {
+                        target.memo = trimmed;
+                        if (Array.isArray(target.dots)) target.dots.forEach(d => { d.memo = trimmed; });
+                        if (Array.isArray(target.shots)) target.shots.forEach(s => { s.memo = trimmed; });
+                        savePastLogs(allLogs);
+                    }
+
+                    if (selectedLogId === log.id) {
+                        syncMemoControlsFromText(trimmed);
+                        courtDots.forEach(d => { d.memo = trimmed; });
+                        if (Array.isArray(activeCsvShots)) {
+                            activeCsvShots.forEach(s => { s.memo = trimmed; });
+                        }
+                    }
+                    renderPastLogsList();
+                });
+
                 const delBtn = document.createElement('button');
                 delBtn.className = 'btn-danger-sm';
                 delBtn.textContent = '削除';
                 delBtn.addEventListener('click', () => {
+                    if (selectedLogId === log.id) selectedLogId = null;
                     const nextLogs = loadPastLogs().filter(x => x.id !== log.id);
                     savePastLogs(nextLogs);
                     renderPastLogsList();
                 });
 
                 actions.appendChild(viewBtn);
+                actions.appendChild(editMemoBtn);
                 actions.appendChild(delBtn);
                 item.appendChild(info);
                 item.appendChild(actions);
@@ -880,12 +1020,14 @@
 
         clearAllLogsBtn.addEventListener('click', () => {
             if (!confirm("保存されている過去ログをすべて削除しますか？")) return;
+            selectedLogId = null;
             savePastLogs([]);
             renderPastLogsList();
         });
 
         function buildFallbackShotsFromHistory() {
             const nowMs = Date.now();
+            const currentMemo = getActiveMemoText();
             return shotHistory.speeds.map((sp, idx) => {
                 const clampedSp = clampSpeed(sp);
                 const clampedRp = Math.round(clampSpin(shotHistory.spins[idx] || 0));
@@ -897,7 +1039,8 @@
                     speed: clampedSp.toFixed(1),
                     spin: clampedRp,
                     dist: shotHistory.dists[idx] !== undefined ? Number(shotHistory.dists[idx]).toFixed(1) : sim.dist.toFixed(1),
-                    netCm: shotHistory.netCms[idx] !== undefined ? Math.round(Number(shotHistory.netCms[idx])) : sim.netCm
+                    netCm: shotHistory.netCms[idx] !== undefined ? Math.round(Number(shotHistory.netCms[idx])) : sim.netCm,
+                    memo: currentMemo
                 };
             });
         }
@@ -905,6 +1048,7 @@
         recBtn.addEventListener('click', () => {
             if (!isRecording) {
                 isRecording = true;
+                selectedLogId = null;
                 recordedShots = [];
                 courtDots = [];
                 activeCsvShots = [];
@@ -949,6 +1093,7 @@
 
         resetBtn.addEventListener('click', () => {
             isRecording = false;
+            selectedLogId = null;
             recBtn.textContent = "▶ 記録開始";
             recBtn.className = "btn-rec-start";
             recDot.style.display = "none";
@@ -1217,7 +1362,8 @@
                     speed: headSpeed.toFixed(1),
                     spin: Math.round(spinRpm),
                     dist: distFixed,
-                    netCm: netCmVal
+                    netCm: netCmVal,
+                    memo: getActiveMemoText()
                 });
             }
         }
