@@ -1,5 +1,3 @@
-
-```html
 <!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -172,6 +170,17 @@
             <button id="resetBtn" class="btn-reset">リセット</button>
         </div>
 
+        <div class="panel-box" style="padding:10px 15px; margin-top:10px; margin-bottom:10px;">
+            <div class="controls" style="margin-bottom:0; gap:8px;">
+                <span style="font-size:12px; font-weight:bold; color:#475569; align-self:center;">⚡ デモ打撃:</span>
+                <button type="button" class="btn-view-sm" style="background:#f97316;" onclick="simulateDemoShot('FOREHAND')">フォア</button>
+                <button type="button" class="btn-view-sm" style="background:#3b82f6;" onclick="simulateDemoShot('BACKHAND')">バック</button>
+                <button type="button" class="btn-view-sm" style="background:#8b5cf6;" onclick="simulateDemoShot('SERVE')">サーブ</button>
+                <button type="button" class="btn-view-sm" style="background:#ec4899;" onclick="simulateDemoShot('SMASH')">スマッシュ</button>
+                <button type="button" class="btn-view-sm" style="background:#10b981;" onclick="simulateRallyDemo(8)">↻ 連続ラリー (8打)</button>
+            </div>
+        </div>
+
         <!-- 通常ダッシュボード表示 -->
         <div id="analyticsView">
             <div class="grid-container">
@@ -232,11 +241,12 @@
 
         <!-- コート点々プロット表示 -->
         <div id="courtView" class="panel-box" style="display:none;">
-            <h3>🗺 コート内 点々プロット（タップまたはスイング連動）</h3>
+            <h3>🗺 コート内 点々プロット（初期ポジション → 飛距離ベース着弾推定）</h3>
             <div class="court-options">
                 <label>
                     プロット方式:
                     <select id="plotModeSelect">
+                        <option value="anchor_dist" selected>初期基準＋飛距離推定</option>
                         <option value="cycle">コート内を順次/推定プロット</option>
                         <option value="tap">直前タップ位置に打つ</option>
                     </select>
@@ -421,6 +431,15 @@
         const COURT_W = courtCanvas.width - PAD_X * 2;
         const COURT_H = courtCanvas.height - PAD_Y * 2;
 
+        const INITIAL_POSITIONS = {
+            '素振り（コート外）': { nx: 0.94, ny: 0.78, mode: 'practice' },
+            'サーブ（サービス）':   { nx: 0.52, ny: 0.92, mode: 'serve' },
+            'ボレー（前衛）':       { nx: 0.50, ny: 0.62, mode: 'volley' },
+            'ストローク（後衛）':   { nx: 0.56, ny: 0.88, mode: 'rally' },
+            'ラリー':               { nx: 0.50, ny: 0.86, mode: 'rally' },
+            'マッチ練習':           { nx: 0.50, ny: 0.88, mode: 'match' }
+        };
+
         const SAMPLE_POSITIONS = [
             { nx: 0.50, ny: 0.86, label: 'BASELINE_C' },
             { nx: 0.22, ny: 0.76, label: 'BASELINE_L' },
@@ -433,6 +452,16 @@
         let viewMode = 'analytics'; // 'analytics' | 'court' | '3d'
         let courtDots = [];
         let samplePosIdx = 0;
+        let courtAnchor = { nx: 0.50, ny: 0.86, mode: 'rally', locked: false };
+        let serveToggle = 0;
+
+        function syncCourtAnchorFromMemo() {
+            const memo = getActiveMemoText();
+            const matchedKey = Object.keys(INITIAL_POSITIONS).find(k => memo.includes(k.replace(/（.*）/, '')));
+            if (matchedKey) {
+                courtAnchor = { ...INITIAL_POSITIONS[matchedKey], locked: true };
+            }
+        }
 
         let shotHistory = { speeds: [], spins: [], times: [], types: [], dists: [], netCms: [] };
         let strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
@@ -497,6 +526,8 @@
 
         memoSelect.addEventListener('change', () => {
             if (memoSelect.value === '__CUSTOM__') { memoInput.focus(); return; }
+            courtAnchor.locked = false;
+            syncCourtAnchorFromMemo();
             applyMemoToActiveData(getActiveMemoText());
         });
 
@@ -606,17 +637,46 @@
             const total = courtDots.length;
             courtDots.forEach((d, idx) => {
                 const ageRatio = total > 1 ? idx / (total - 1) : 1;
-                const radius = 5 + ageRatio * 5;
+                const radius = d.isAnchor ? 6.5 : (5 + ageRatio * 5);
                 const alpha = 0.35 + ageRatio * 0.65;
                 const px = PAD_X + d.nx * COURT_W;
                 const py = PAD_Y + d.ny * COURT_H;
+
+                if (d.isAnchor) {
+                    courtCtx.save();
+                    courtCtx.beginPath();
+                    courtCtx.arc(px, py, radius + 4, 0, Math.PI * 2);
+                    courtCtx.strokeStyle = '#38bdf8';
+                    courtCtx.lineWidth = 2;
+                    courtCtx.setLineDash([4, 3]);
+                    courtCtx.stroke();
+                    courtCtx.restore();
+                }
+
                 courtCtx.beginPath();
                 courtCtx.arc(px, py, radius, 0, Math.PI * 2);
-                courtCtx.fillStyle = idx === total - 1 ? 'rgba(250, 204, 21, 0.98)' : `rgba(251, 146, 60, ${alpha.toFixed(2)})`;
+                if (d.isOut) {
+                    courtCtx.fillStyle = 'rgba(239, 68, 68, 0.95)';
+                } else if (d.isAnchor) {
+                    courtCtx.fillStyle = 'rgba(56, 189, 248, 0.95)';
+                } else if (idx === total - 1) {
+                    courtCtx.fillStyle = 'rgba(250, 204, 21, 0.98)';
+                } else {
+                    courtCtx.fillStyle = `rgba(251, 146, 60, ${alpha.toFixed(2)})`;
+                }
                 courtCtx.fill();
-                courtCtx.lineWidth = idx === total - 1 ? 2.5 : 1.2;
-                courtCtx.strokeStyle = '#0f172a';
+                courtCtx.lineWidth = (idx === total - 1 || d.isOut) ? 2.5 : 1.2;
+                courtCtx.strokeStyle = d.isOut ? '#7f1d1d' : '#0f172a';
                 courtCtx.stroke();
+
+                if (d.isOut) {
+                    courtCtx.strokeStyle = '#ffffff';
+                    courtCtx.lineWidth = 2;
+                    courtCtx.beginPath();
+                    courtCtx.moveTo(px - 4, py - 4); courtCtx.lineTo(px + 4, py + 4);
+                    courtCtx.moveTo(px + 4, py - 4); courtCtx.lineTo(px - 4, py + 4);
+                    courtCtx.stroke();
+                }
             });
 
             dotCountEl.textContent = String(total);
@@ -630,19 +690,83 @@
             }
         }
 
-        function addCourtDot(nx, ny, sourceLabel = 'TAP', speed = 0, spin = 0, timeStr = formatJstTime()) {
+        function addCourtDot(nx, ny, sourceLabel = 'TAP', speed = 0, spin = 0, timeStr = formatJstTime(), opts = {}) {
             const clampedX = Math.max(0.02, Math.min(0.98, nx));
             const clampedY = Math.max(0.02, Math.min(0.98, ny));
             const { xM, yM } = normalizedToMeters(clampedX, clampedY);
             courtDots.push({
                 timeStr, nx: Number(clampedX.toFixed(3)), ny: Number(clampedY.toFixed(3)),
                 xM, yM, source: sourceLabel, speed: Number(speed).toFixed(1), spin: Math.round(spin),
-                memo: getActiveMemoText()
+                memo: getActiveMemoText(),
+                isAnchor: Boolean(opts.isAnchor),
+                isOut: Boolean(opts.isOut)
             });
             if (viewMode === 'court' && !isSleeping) drawCourt();
         }
 
+        function projectLandingFromDistance(strokeCode, headSpeed, spinRpm, anchor) {
+            const sim = simulateTrajectory(headSpeed, spinRpm);
+            const distM = Number(sim.dist) || 14;
+
+            if (anchor.mode === 'practice') {
+                const sideLeft = anchor.nx < 0.5;
+                return {
+                    nx: sideLeft ? 0.05 : 0.95,
+                    ny: Math.max(0.15, Math.min(0.92, anchor.ny + (Math.random() - 0.5) * 0.08)),
+                    isOut: false,
+                    label: 'PRACTICE_OUT'
+                };
+            }
+
+            const metersPerNorm = 11.89 / 0.50;
+            let ny = 0.50 - (distM - 11.89) / metersPerNorm;
+            let dirX = 0;
+            const jitterX = (Math.random() - 0.5) * 0.08;
+
+            if (strokeCode === 'SERVE' || anchor.mode === 'serve') {
+                const isDeuce = (serveToggle++ % 2) === 0;
+                ny = Math.max(0.18, Math.min(0.49, 0.50 - (distM - 11.89) * 0.032 + (Math.random() - 0.5) * 0.04));
+                dirX = isDeuce ? 0.16 : -0.16;
+            } else if (strokeCode === 'FOREHAND') {
+                const isCross = Math.random() < 0.75;
+                dirX = isCross ? -0.22 : 0.20;
+            } else if (strokeCode === 'BACKHAND') {
+                const isCross = Math.random() < 0.75;
+                dirX = isCross ? 0.22 : -0.20;
+            } else if (strokeCode === 'SMASH' || anchor.mode === 'volley') {
+                ny = Math.max(0.16, Math.min(0.46, ny + 0.08));
+                dirX = (anchor.nx >= 0.5 ? -0.24 : 0.24);
+            }
+
+            const anchorBiasX = (anchor.nx - 0.5) * -0.25;
+            let nx = 0.50 + dirX + anchorBiasX + jitterX;
+
+            if (distM < 11.89) {
+                ny = Math.min(0.92, 0.50 + (11.89 - distM) / metersPerNorm);
+            }
+
+            const isOut = (ny < 0.0 || ny > 1.0 || nx < 0.08 || nx > 0.92);
+            return {
+                nx: Math.max(0.03, Math.min(0.97, nx)),
+                ny: Math.max(0.03, Math.min(0.97, ny)),
+                isOut,
+                label: `${strokeCode}_${isOut ? 'OUT' : 'IN'}_${distM.toFixed(1)}m`
+            };
+        }
+
         function recordSwingToCourt(strokeCode, headSpeed, spinRpm, jstTimeStr) {
+            if (plotModeSelect.value === 'anchor_dist') {
+                if (!courtAnchor.locked && courtDots.length === 0) {
+                    syncCourtAnchorFromMemo();
+                    addCourtDot(courtAnchor.nx, courtAnchor.ny, `INIT_${courtAnchor.mode.toUpperCase()}`, headSpeed, spinRpm, jstTimeStr, { isAnchor: true });
+                    courtAnchor.locked = true;
+                    return;
+                }
+                const proj = projectLandingFromDistance(strokeCode, headSpeed, spinRpm, courtAnchor);
+                addCourtDot(proj.nx, proj.ny, proj.label, headSpeed, spinRpm, jstTimeStr, { isOut: proj.isOut });
+                return;
+            }
+
             if (plotModeSelect.value === 'tap' && courtDots.length > 0) {
                 const last = courtDots[courtDots.length - 1];
                 addCourtDot(last.nx, last.ny, strokeCode, headSpeed, spinRpm, jstTimeStr);
@@ -651,6 +775,28 @@
                 samplePosIdx++;
                 addCourtDot(pos.nx + (Math.random() - 0.5) * 0.04, pos.ny + (Math.random() - 0.5) * 0.04,
                     `${strokeCode}_${pos.label}`, headSpeed, spinRpm, jstTimeStr);
+            }
+        }
+
+        function simulateDemoShot(strokeCode) {
+            const presets = {
+                FOREHAND: { speed: 96 + Math.random() * 24, spin: 1900 + Math.random() * 900, presetType: 'FOREHAND', gz: 180 },
+                BACKHAND: { speed: 84 + Math.random() * 22, spin: 1400 + Math.random() * 700, presetType: 'BACKHAND', gx: -160 },
+                SERVE:    { speed: 118 + Math.random() * 32, spin: 1100 + Math.random() * 600, presetType: 'SERVE', gz: 240 },
+                SMASH:    { speed: 128 + Math.random() * 30, spin: 700 + Math.random() * 400, presetType: 'SMASH', accelMag: 6.2, gz: 160 }
+            };
+            const p = presets[strokeCode] || presets.FOREHAND;
+            processImpact({
+                speed: p.speed, spin: p.spin, accelMag: p.accelMag || 3.5,
+                ax: 0, ay: 0, az: 0, gx: p.gx || 0, gy: 0, gz: p.gz || 0,
+                presetType: p.presetType, timeStr: formatJstTime(), timestamp: Date.now()
+            });
+        }
+
+        function simulateRallyDemo(count = 8) {
+            const seq = ['FOREHAND', 'BACKHAND', 'FOREHAND', 'BACKHAND', 'SMASH', 'FOREHAND', 'BACKHAND', 'SERVE'];
+            for (let i = 0; i < count; i++) {
+                setTimeout(() => simulateDemoShot(seq[i % seq.length]), i * 140);
             }
         }
 
@@ -694,7 +840,7 @@
                 pos.label, 70 + Math.random() * 35, 900 + Math.random() * 900);
         });
 
-        clearCourtDotsBtn.addEventListener('click', () => { courtDots = []; drawCourt(); });
+        clearCourtDotsBtn.addEventListener('click', () => { courtDots = []; courtAnchor.locked = false; serveToggle = 0; drawCourt(); });
         showLinesCheck.addEventListener('change', () => { if (viewMode === 'court') drawCourt(); });
 
         function checkPassword() {
@@ -998,6 +1144,7 @@
             shotHistory = { speeds: [], spins: [], times: [], types: [], dists: [], netCms: [] };
             strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
             recordedShots = []; courtDots = []; activeCsvShots = [];
+            courtAnchor.locked = false; serveToggle = 0;
             isSwinging = false; currentSwingPeak = null; lastPeakUpdateMs = 0; lastImpactMs = 0;
             applyShotsSummaryToCards([], { updateTrajectoryAvg: true });
             strokeTypeBadge.textContent = '--'; strokeTypeBadge.className = 'stroke-badge type-unknown';
@@ -1449,7 +1596,6 @@
                 const light = new THREE.DirectionalLight(0xffffff, 1.05); light.position.set(4, 6, 4); scene.add(light);
                 scene.add(new THREE.GridHelper(6, 12, 0x334155, 0x1e293b));
 
-                // 常時表示：地面の〇＋正面(+X)矢印
                 const groundMarker = new THREE.Group();
                 const mMat = new THREE.MeshBasicMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.42, side: THREE.DoubleSide });
                 const ring = new THREE.Mesh(new THREE.RingGeometry(0.35, 0.385, 36), mMat);
@@ -1462,7 +1608,6 @@
                 arrow.rotation.x = -Math.PI / 2; arrow.rotation.z = -Math.PI / 2; arrow.position.set(0.88, 0.015, 0); groundMarker.add(arrow);
                 scene.add(groundMarker);
 
-                // 半透明白の人物ガイド（二本足＋つま先）
                 playerGuide = new THREE.Group();
                 const bodyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.75, metalness: 0.05, transparent: true, opacity: 0.34, depthWrite: false });
                 const footMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.8, metalness: 0.05, transparent: true, opacity: 0.40, depthWrite: false });
@@ -1486,7 +1631,6 @@
                 playerGuide.visible = state.showGuide; scene.add(playerGuide);
                 applyPlayerProportions();
 
-                // ラケット（先端マーカー付き）
                 racket = new THREE.Group();
                 const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.22, 12), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6 })); grip.position.y = 0.11;
                 const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.018, 0.22, 10), new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.4, roughness: 0.3 })); shaft.position.y = 0.33;
