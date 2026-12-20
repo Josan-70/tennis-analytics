@@ -76,7 +76,6 @@
         }
         .court-stats { display: flex; flex-wrap: wrap; justify-content: space-around; gap: 10px; margin-top: 10px; font-size: 13px; color: #334155; }
 
-        /* 3Dビューア（ダーク領域をパネル内に統合） */
         .viewer3d-dark { background: #0f172a; color: #f8fafc; }
         .viewer3d-dark h3 { color: #f8fafc; }
         .viewer3d-toolbar, .viewer3d-footer {
@@ -168,6 +167,11 @@
             <button id="shareBtn" class="btn-share" disabled>📤 CSV共有</button>
             <button id="sleepBtn" class="btn-sleep">💤 休眠</button>
             <button id="resetBtn" class="btn-reset">リセット</button>
+            <label class="file-label-btn" style="padding:10px 14px; font-size:14px;">
+                📂 CSVを開く
+                <input type="file" id="mainCsvFileInput" accept=".csv,.txt,.json,text/csv,text/plain" style="display:none;">
+            </label>
+            <button id="syncCloudBtn" type="button" class="btn-view-sm" style="padding:10px 14px; font-size:14px; background:#0284c7;">☁️ クラウド同期</button>
         </div>
 
         <div class="panel-box" style="padding:10px 15px; margin-top:10px; margin-bottom:10px;">
@@ -347,9 +351,19 @@
         <!-- 過去ログ一覧 -->
         <div class="panel-box">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-                <h3 style="margin:0;">📚 過去ログ</h3>
-                <button id="clearAllLogsBtn" class="btn-danger-sm">全ログ削除</button>
+                <h3 style="margin:0;">📚 過去ログ（最大50件）</h3>
+                <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                    <input type="text" id="cloudManifestUrlInput" placeholder="クラウド一覧URL (例: ./logs/manifest.json)" style="padding:6px 8px; font-size:12px; border-radius:6px; border:1px solid #cbd5e1; width:240px;">
+                    <button id="saveCloudUrlBtn" type="button" class="btn-view-sm" style="background:#475569;">URL保存</button>
+                    <button id="backupLogsJsonBtn" type="button" class="btn-memo-sm">💾 バックアップ(JSON)</button>
+                    <label class="file-label-btn" style="background:#0d9488;">
+                        📥 復元
+                        <input type="file" id="restoreLogsFileInput" accept=".json,application/json" style="display:none;">
+                    </label>
+                    <button id="clearAllLogsBtn" class="btn-danger-sm">全ログ削除</button>
+                </div>
             </div>
+            <div id="cloudLogsContainer" class="history-list" style="margin-bottom:10px;"></div>
             <div id="pastLogsContainer" class="history-list">
                 <p class="muted">保存された過去ログはありません。</p>
             </div>
@@ -359,6 +373,9 @@
     <script>
         const SECRET_PASS = "tennis2026";
         const STORAGE_KEY = "xiao_tennis_past_logs_v2";
+        const MAX_PAST_LOGS = 50;
+        const CLOUD_MANIFEST_KEY = "xiao_tennis_cloud_manifest_url";
+        const DEFAULT_CLOUD_MANIFEST_URL = "./logs/manifest.json";
 
         const SERVICE_UUID = '19b10000-e8f2-537e-4f6c-d104768a1214';
         const CHARACTERISTIC_UUID = '19b10001-e8f2-537e-4f6c-d104768a1214';
@@ -449,7 +466,7 @@
             { nx: 0.52, ny: 0.32, label: 'NET_APPROACH' }
         ];
 
-        let viewMode = 'analytics'; // 'analytics' | 'court' | '3d'
+        let viewMode = 'analytics';
         let courtDots = [];
         let samplePosIdx = 0;
         let courtAnchor = { nx: 0.50, ny: 0.86, mode: 'rally', locked: false };
@@ -970,7 +987,28 @@
             try { const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); return Array.isArray(parsed) ? parsed : []; } catch (e) { return []; }
         }
         function savePastLogs(logs) {
-            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(logs.slice(0, 30))); } catch (e) {}
+            try {
+                const arr = Array.isArray(logs) ? logs : [];
+                if (arr.length > MAX_PAST_LOGS) {
+                    const overflow = arr.slice(MAX_PAST_LOGS);
+                    autoDownloadBackup(overflow, `xiao_tennis_overflow_backup_${formatJstDate()}.json`);
+                    alert(`過去ログが${MAX_PAST_LOGS}件を超えたため、溢れた${overflow.length}件を自動バックアップ(JSON)として保存しました。`);
+                }
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(arr.slice(0, MAX_PAST_LOGS)));
+            } catch (e) {
+                alert('ストレージ上限に達した可能性があります。「💾 バックアップ(JSON)」で退避してください。');
+            }
+        }
+
+        function autoDownloadBackup(logsSubset, fileName) {
+            try {
+                const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), count: logsSubset.length, logs: logsSubset }, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url; a.download = fileName;
+                document.body.appendChild(a); a.click(); document.body.removeChild(a);
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } catch (e) {}
         }
 
         function saveCurrentSessionToPastLogs(shots) {
@@ -1054,6 +1092,9 @@
                     chartTitle.textContent = `過去ログ（${log.dateStr} ${log.startTime}〜${log.endTime} / 全${log.count}打・平均表示）`;
                     renderHistoryGraph(activeCsvShots);
                     drawCourt();
+                    if (typeof Swing3DController !== 'undefined' && activeCsvShots.length) {
+                        Swing3DController.loadShotsArray(activeCsvShots, `${log.dateStr} ${log.startTime}`);
+                    }
                 });
 
                 const editMemoBtn = document.createElement('button');
@@ -1144,7 +1185,6 @@
             shotHistory = { speeds: [], spins: [], times: [], types: [], dists: [], netCms: [] };
             strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
             recordedShots = []; courtDots = []; activeCsvShots = [];
-            courtAnchor.locked = false; serveToggle = 0;
             isSwinging = false; currentSwingPeak = null; lastPeakUpdateMs = 0; lastImpactMs = 0;
             applyShotsSummaryToCards([], { updateTrajectoryAvg: true });
             strokeTypeBadge.textContent = '--'; strokeTypeBadge.className = 'stroke-badge type-unknown';
@@ -1868,6 +1908,187 @@
         });
 
         window.addEventListener('resize', () => { if (viewMode === '3d') Swing3DController.resize(); });
+
+        function parseFullCsvText(text) {
+            const lines = String(text || '').split(/\r?\n/);
+            const shots = [];
+            const dots = [];
+            let section = 'shots';
+
+            for (const raw of lines) {
+                const line = raw.trim();
+                if (!line) continue;
+                if (line.startsWith('コート点々ログ')) { section = 'dots'; continue; }
+                const cols = line.split(',').map(c => c.replace(/^"|"$/g, '').trim());
+                if (cols[0] === 'No' || !/^\d+$/.test(cols[0])) continue;
+
+                if (section === 'shots') {
+                    const speed = Number(cols[3]);
+                    if (!Number.isFinite(speed)) continue;
+                    shots.push({
+                        timeStr: cols[1] || '--:--:--',
+                        type: (cols[2] || 'FOREHAND').toUpperCase(),
+                        speed: speed.toFixed(1),
+                        spin: Math.round(Number(cols[4]) || 0),
+                        dist: Number(cols[5]) || 0,
+                        netCm: Math.round(Number(cols[6]) || 0),
+                        memo: cols[7] || ''
+                    });
+                } else {
+                    const xM = Number(cols[3]);
+                    const yM = Number(cols[4]);
+                    const nx = Number.isFinite(xM) ? (xM / 10.97) + 0.5 : 0.5;
+                    const ny = Number.isFinite(yM) ? (yM / 23.77) : 0.5;
+                    dots.push({
+                        timeStr: cols[1] || '--:--:--',
+                        source: cols[2] || 'CSV',
+                        xM: Number.isFinite(xM) ? xM.toFixed(2) : '0.00',
+                        yM: Number.isFinite(yM) ? yM.toFixed(2) : '0.00',
+                        nx: Math.max(0.02, Math.min(0.98, nx)),
+                        ny: Math.max(0.02, Math.min(0.98, ny)),
+                        speed: cols[5] || '0.0',
+                        spin: Math.round(Number(cols[6]) || 0),
+                        memo: cols[7] || '',
+                        isOut: String(cols[2] || '').includes('OUT')
+                    });
+                }
+            }
+            return { shots, dots };
+        }
+
+        function applyImportedCsvToAllViews(fileName, text, options = {}) {
+            const { shots, dots } = parseFullCsvText(text);
+            if (!shots.length && !dots.length) {
+                alert('CSVから有効なデータを読み込めませんでした。');
+                return;
+            }
+            selectedLogId = null;
+            activeCsvShots = shots;
+            courtDots = dots;
+            const memo = (shots[0]?.memo || dots[0]?.memo || '').trim();
+            syncMemoControlsFromText(memo);
+            setCsvButtonsEnabled(true);
+            applyShotsSummaryToCards(shots, { updateTrajectoryAvg: true });
+            chartTitle.textContent = `読込CSV: ${fileName}（${shots.length}打）`;
+            renderHistoryGraph(shots);
+            drawCourt();
+            if (typeof Swing3DController !== 'undefined' && shots.length) {
+                Swing3DController.loadShotsArray(shots, fileName);
+            }
+            if (options.saveToPast !== false && shots.length > 0) {
+                const now = new Date();
+                const logs = loadPastLogs();
+                const newId = 'csv_' + fileName + '_' + shots[0].timeStr;
+                if (!logs.some(x => x.id === newId)) {
+                    logs.unshift({
+                        id: newId,
+                        dateStr: formatJstDate(now),
+                        startTime: shots[0].timeStr,
+                        endTime: shots[shots.length - 1].timeStr,
+                        count: shots.length,
+                        memo,
+                        shots,
+                        dots: dots.slice()
+                    });
+                    savePastLogs(logs);
+                    renderPastLogsList();
+                }
+            }
+        }
+
+        document.getElementById('mainCsvFileInput')?.addEventListener('change', async (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            try {
+                applyImportedCsvToAllViews(file.name, await file.text(), { saveToPast: true });
+            } catch (err) {
+                alert('CSV読み込みに失敗しました: ' + err.message);
+            }
+            e.target.value = '';
+        });
+
+        function getCloudManifestUrl() {
+            try {
+                return localStorage.getItem(CLOUD_MANIFEST_KEY) || DEFAULT_CLOUD_MANIFEST_URL;
+            } catch (e) {
+                return DEFAULT_CLOUD_MANIFEST_URL;
+            }
+        }
+
+        const cloudUrlInput = document.getElementById('cloudManifestUrlInput');
+        if (cloudUrlInput) cloudUrlInput.value = getCloudManifestUrl();
+
+        document.getElementById('saveCloudUrlBtn')?.addEventListener('click', () => {
+            const val = (cloudUrlInput?.value || '').trim() || DEFAULT_CLOUD_MANIFEST_URL;
+            try { localStorage.setItem(CLOUD_MANIFEST_KEY, val); } catch (e) {}
+            alert('クラウド一覧URLを保存しました。');
+        });
+
+        async function syncCloudLogs(autoOpenLatest = false) {
+            const container = document.getElementById('cloudLogsContainer');
+            const url = (cloudUrlInput?.value || '').trim() || getCloudManifestUrl();
+            if (!container) return;
+            container.innerHTML = '<p class="muted">クラウド一覧を取得中...</p>';
+            try {
+                const res = await fetch(url, { cache: 'no-store' });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const data = await res.json();
+                const items = Array.isArray(data) ? data : (Array.isArray(data.files) ? data.files : []);
+                if (!items.length) {
+                    container.innerHTML = '<p class="muted">クラウド上にCSV一覧がありません。</p>';
+                    return;
+                }
+                container.innerHTML = '';
+                items.forEach((it, idx) => {
+                    const name = typeof it === 'string' ? it : (it.name || it.file || `log_${idx + 1}.csv`);
+                    const fileUrl = typeof it === 'string' ? `./logs/${it}` : (it.url || `./logs/${name}`);
+                    const row = document.createElement('div');
+                    row.className = 'history-item';
+                    row.innerHTML = `<div>☁️ <b>${escapeHtml(name)}</b>${idx === 0 ? ' <span class="memo-badge">最新</span>' : ''}</div>`;
+                    const btn = document.createElement('button');
+                    btn.className = 'btn-view-sm';
+                    btn.textContent = '一括読込';
+                    btn.addEventListener('click', async () => {
+                        const r = await fetch(fileUrl, { cache: 'no-store' });
+                        if (!r.ok) { alert('CSV取得に失敗しました: ' + r.status); return; }
+                        applyImportedCsvToAllViews(name, await r.text(), { saveToPast: true });
+                    });
+                    row.appendChild(btn);
+                    container.appendChild(row);
+                    if (autoOpenLatest && idx === 0) btn.click();
+                });
+            } catch (err) {
+                container.innerHTML = `<p class="muted">クラウド一覧の取得に失敗しました（${escapeHtml(err.message)}）。ローカルの「📂 CSVを開く」や「💾 バックアップ(JSON)」をご利用ください。</p>`;
+            }
+        }
+
+        document.getElementById('syncCloudBtn')?.addEventListener('click', () => syncCloudLogs(false));
+
+        document.getElementById('backupLogsJsonBtn')?.addEventListener('click', () => {
+            const logs = loadPastLogs();
+            if (!logs.length) { alert('バックアップする過去ログがありません。'); return; }
+            autoDownloadBackup(logs, `xiao_tennis_backup_${formatJstDate()}_${logs.length}logs.json`);
+        });
+
+        document.getElementById('restoreLogsFileInput')?.addEventListener('change', async (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            try {
+                const parsed = JSON.parse(await file.text());
+                const incoming = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.logs) ? parsed.logs : []);
+                if (!incoming.length) { alert('復元できるログが見つかりませんでした。'); return; }
+                const existing = loadPastLogs();
+                const map = new Map();
+                [...existing, ...incoming].forEach(item => { if (item && item.id) map.set(item.id, item); });
+                const merged = Array.from(map.values()).slice(0, MAX_PAST_LOGS);
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+                renderPastLogsList();
+                alert(`${incoming.length}件のバックアップを反映しました（現在${merged.length}件）。`);
+            } catch (err) {
+                alert('復元に失敗しました: ' + err.message);
+            }
+            e.target.value = '';
+        });
 
         if (checkPassword()) {
             registerServiceWorkerSafely();
