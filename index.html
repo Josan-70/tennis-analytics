@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>XIAO Tennis Analytics Pro</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#007bff">
     <style>
@@ -25,6 +26,8 @@
         .btn-sleep.active { background: #6610f2; }
         .btn-view-switch { background: #0f766e; }
         .btn-view-switch.active { background: #1d4ed8; }
+        .btn-3d-switch { background: #334155; }
+        .btn-3d-switch.active { background: #2563eb; }
         .btn-test-dot { background: #10b981; }
         .btn-memo-apply { background: #f59e0b; color: #111; padding: 7px 12px; font-size: 12px; }
         .btn-memo-sm { background: #f59e0b; color: #111; padding: 6px 10px; font-size: 12px; }
@@ -73,6 +76,52 @@
         }
         .court-stats { display: flex; flex-wrap: wrap; justify-content: space-around; gap: 10px; margin-top: 10px; font-size: 13px; color: #334155; }
 
+        /* 3Dビューア（ダーク領域をパネル内に統合） */
+        .viewer3d-dark { background: #0f172a; color: #f8fafc; }
+        .viewer3d-dark h3 { color: #f8fafc; }
+        .viewer3d-toolbar, .viewer3d-footer {
+            display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center;
+            padding: 8px 10px; background: #1e293b; border-radius: 8px; margin-bottom: 10px;
+        }
+        .viewer3d-footer { margin-top: 10px; margin-bottom: 0; }
+        .seg-group { display: inline-flex; background: #0f172a; padding: 2px; border-radius: 7px; gap: 2px; }
+        .seg-group button, .viewer3d-toolbar button, .viewer3d-footer button {
+            padding: 6px 10px; font-size: 12px; background: #334155; color: #f8fafc;
+        }
+        .seg-group button { background: transparent; color: #cbd5e1; }
+        .seg-group button.active { background: #2563eb; color: #fff; }
+        .viewer3d-toolbar select, .viewer3d-footer select {
+            padding: 6px 8px; font-size: 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc;
+        }
+        .viewer3d-mount {
+            position: relative; width: 100%; height: min(62vh, 540px); min-height: 340px;
+            border-radius: 10px; overflow: hidden; border: 1px solid #334155; background: #0f172a; touch-action: none;
+        }
+        .viewer3d-hud {
+            position: absolute; top: 12px; left: 12px; background: rgba(15, 23, 42, 0.82);
+            border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 8px; padding: 8px 12px;
+            font-size: 12px; pointer-events: none; line-height: 1.5; text-align: left;
+        }
+        .viewer3d-hud .speed-val { font-size: 18px; font-weight: 700; color: #facc15; }
+        .impact-badge-3d {
+            display: inline-block; margin-top: 4px; padding: 2px 6px; border-radius: 4px;
+            font-size: 11px; font-weight: 700; background: #ef4444; color: #fff; opacity: 0; transition: opacity 0.12s;
+        }
+        .impact-badge-3d.show { opacity: 1; }
+        .viewer3d-legend {
+            position: absolute; top: 12px; right: 12px; background: rgba(15, 23, 42, 0.82);
+            border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 8px; padding: 6px 10px;
+            font-size: 11px; pointer-events: none; display: flex; align-items: center; gap: 6px;
+        }
+        .grad-bar-3d { width: 70px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, #3b82f6, #22c55e, #facc15, #ef4444); }
+        .viewer3d-footer input[type="range"] { flex: 1; min-width: 150px; accent-color: #3b82f6; cursor: pointer; }
+        .viewer3d-status { font-size: 12px; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+        .viewer3d-hint { font-size: 11px; color: #94a3b8; text-align: center; margin-top: 8px; }
+        .file-label-btn {
+            display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px; border-radius: 6px;
+            font-size: 12px; font-weight: 700; background: #0f766e; color: #fff; cursor: pointer;
+        }
+
         .history-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
         .history-item { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; font-size: 13px; }
         .history-actions { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -113,6 +162,7 @@
             <button id="connectBtn" class="btn-connect">BLE 接続開始</button>
             <button id="recBtn" class="btn-rec-start" disabled>▶ 記録開始</button>
             <button id="viewSwitchBtn" class="btn-view-switch">🗺 コート点々</button>
+            <button id="view3dSwitchBtn" class="btn-3d-switch">🧊 3D軌道</button>
             <button id="exportBtn" class="btn-export" disabled>📥 CSV出力</button>
             <button id="shareBtn" class="btn-share" disabled>📤 CSV共有</button>
             <button id="sleepBtn" class="btn-sleep">💤 休眠</button>
@@ -222,6 +272,63 @@
             </div>
         </div>
 
+        <!-- 3Dスイング軌道ビューア表示 -->
+        <div id="view3d" class="panel-box viewer3d-dark" style="display:none;">
+            <h3>🧊 3Dスイング軌道ビューア</h3>
+            <div class="viewer3d-toolbar">
+                <div class="seg-group" role="group" aria-label="デモ種別">
+                    <button type="button" data-shot3d="serve" class="active">サーブ</button>
+                    <button type="button" data-shot3d="forehand">フォア</button>
+                    <button type="button" data-shot3d="backhand">バック</button>
+                </div>
+                <button type="button" id="btnUseLastSwing3D">直近スイング反映</button>
+                <label class="file-label-btn">
+                    📂 ログ読込(CSV/JSON)
+                    <input type="file" id="logFile3D" accept=".csv,.json,.txt" style="display:none;">
+                </label>
+                <select id="swingSelect3D" title="読込ログ内のスイング選択" style="display:none;"></select>
+
+                <div class="seg-group" role="group" aria-label="性別">
+                    <button type="button" data-gender3d="male" class="active">男性</button>
+                    <button type="button" data-gender3d="female">女性</button>
+                </div>
+                <div class="seg-group" role="group" aria-label="利き手">
+                    <button type="button" data-hand3d="right" class="active">右打ち</button>
+                    <button type="button" data-hand3d="left">左打ち</button>
+                </div>
+                <button type="button" id="btnToggleGuide3D" aria-pressed="false">人物ガイド: OFF</button>
+            </div>
+
+            <div id="swing3dMount" class="viewer3d-mount">
+                <div class="viewer3d-hud">
+                    <div>種別: <b id="hudShot3D">サーブ</b>（<span id="hudProfile3D">男性・右打ち</span>）</div>
+                    <div>ヘッドスピード: <span class="speed-val" id="hudSpeed3D">0.0</span> km/h</div>
+                    <div>進行度: <span id="hudProgress3D">0</span>% | 時刻: <span id="hudTime3D">--:--:--</span></div>
+                    <div id="impactBadge3D" class="impact-badge-3d">IMPACT!</div>
+                    <div id="hudError3D" style="color:#f87171; display:none;"></div>
+                </div>
+                <div class="viewer3d-legend">
+                    <span>遅</span>
+                    <div class="grad-bar-3d"></div>
+                    <span>速</span>
+                </div>
+            </div>
+
+            <div class="viewer3d-footer">
+                <button type="button" id="btnPlay3D">⏸ 一時停止</button>
+                <button type="button" id="btnJumpImpact3D">💥 インパクトへ</button>
+                <button type="button" id="btnReset3D">視点リセット</button>
+                <select id="speed3D" title="再生速度">
+                    <option value="1">1.0x</option>
+                    <option value="0.5" selected>0.5x（スロー）</option>
+                    <option value="0.25">0.25x（超スロー）</option>
+                </select>
+                <input id="slider3D" type="range" min="0" max="1000" value="0" />
+                <span id="status3D" class="viewer3d-status">デモ軌道</span>
+            </div>
+            <div class="viewer3d-hint">地面の〇＋矢印＝正面（+X）｜ドラッグ回転・ホイール／ピンチ拡大縮小</div>
+        </div>
+
         <!-- 過去ログ一覧 -->
         <div class="panel-box">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
@@ -246,8 +353,10 @@
         const connectBtn = document.getElementById('connectBtn');
         const recBtn = document.getElementById('recBtn');
         const viewSwitchBtn = document.getElementById('viewSwitchBtn');
+        const view3dSwitchBtn = document.getElementById('view3dSwitchBtn');
         const analyticsView = document.getElementById('analyticsView');
         const courtView = document.getElementById('courtView');
+        const view3dEl = document.getElementById('view3d');
         const exportBtn = document.getElementById('exportBtn');
         const shareBtn = document.getElementById('shareBtn');
         const sleepBtn = document.getElementById('sleepBtn');
@@ -315,7 +424,7 @@
             { nx: 0.52, ny: 0.32, label: 'NET_APPROACH' }
         ];
 
-        let isCourtMode = false;
+        let viewMode = 'analytics'; // 'analytics' | 'court' | '3d'
         let courtDots = [];
         let samplePosIdx = 0;
 
@@ -334,14 +443,32 @@
         let isSleeping = false;
         let wakeLockSentinel = null;
 
+        function setViewMode(mode) {
+            viewMode = mode;
+            analyticsView.style.display = mode === 'analytics' ? 'block' : 'none';
+            courtView.style.display = mode === 'court' ? 'block' : 'none';
+            view3dEl.style.display = mode === '3d' ? 'block' : 'none';
+
+            viewSwitchBtn.classList.toggle('active', mode === 'court');
+            viewSwitchBtn.textContent = mode === 'court' ? '📊 スイング解析' : '🗺 コート点々';
+
+            view3dSwitchBtn.classList.toggle('active', mode === '3d');
+
+            if (mode === 'court') {
+                drawCourt();
+            } else if (mode === 'analytics') {
+                syncSpeedAxisMax();
+                analyticsChart.update();
+            }
+            if (typeof Swing3DController !== 'undefined') {
+                Swing3DController.setActive(mode === '3d');
+            }
+        }
+
         function getActiveMemoText() {
             const customText = memoInput.value.trim();
-            if (memoSelect.value === '__CUSTOM__') {
-                return customText;
-            }
-            if (memoSelect.value) {
-                return customText ? `${memoSelect.value}（${customText}）` : memoSelect.value;
-            }
+            if (memoSelect.value === '__CUSTOM__') return customText;
+            if (memoSelect.value) return customText ? `${memoSelect.value}（${customText}）` : memoSelect.value;
             return customText;
         }
 
@@ -351,54 +478,25 @@
                 .map(o => o.value)
                 .filter(v => v && v !== '__CUSTOM__');
 
-            if (!trimmed) {
-                memoSelect.value = '';
-                memoInput.value = '';
-                return;
-            }
-
-            if (presetValues.includes(trimmed)) {
-                memoSelect.value = trimmed;
-                memoInput.value = '';
-                return;
-            }
-
+            if (!trimmed) { memoSelect.value = ''; memoInput.value = ''; return; }
+            if (presetValues.includes(trimmed)) { memoSelect.value = trimmed; memoInput.value = ''; return; }
             const matchedPreset = presetValues.find(p => trimmed.startsWith(p + '（') && trimmed.endsWith('）'));
             if (matchedPreset) {
                 memoSelect.value = matchedPreset;
                 memoInput.value = trimmed.slice(matchedPreset.length + 1, -1);
                 return;
             }
-
             memoSelect.value = '__CUSTOM__';
             memoInput.value = trimmed;
         }
 
         memoSelect.addEventListener('change', () => {
-            if (memoSelect.value === '__CUSTOM__') {
-                memoInput.focus();
-                return;
-            }
+            if (memoSelect.value === '__CUSTOM__') { memoInput.focus(); return; }
             applyMemoToActiveData(getActiveMemoText());
         });
 
-        viewSwitchBtn.addEventListener('click', () => {
-            isCourtMode = !isCourtMode;
-            if (isCourtMode) {
-                analyticsView.style.display = 'none';
-                courtView.style.display = 'block';
-                viewSwitchBtn.textContent = '📊 スイング解析';
-                viewSwitchBtn.classList.add('active');
-                drawCourt();
-            } else {
-                courtView.style.display = 'none';
-                analyticsView.style.display = 'block';
-                viewSwitchBtn.textContent = '🗺 コート点々';
-                viewSwitchBtn.classList.remove('active');
-                syncSpeedAxisMax();
-                analyticsChart.update();
-            }
-        });
+        viewSwitchBtn.addEventListener('click', () => setViewMode(viewMode === 'court' ? 'analytics' : 'court'));
+        view3dSwitchBtn.addEventListener('click', () => setViewMode(viewMode === '3d' ? 'analytics' : '3d'));
 
         function clampSpeed(val) {
             const n = Number(val);
@@ -430,35 +528,23 @@
                 y += vy * dt;
                 vy -= (g + magnusAcc) * dt;
                 vx -= (0.005 * vx * vx) * dt;
-
                 if (!netPassed && x >= 11.89) {
                     netClearanceCm = (y - 0.914) * 100;
                     netPassed = true;
                 }
             }
-
-            return {
-                dist: Number(x.toFixed(1)),
-                netCm: Math.round(Math.max(0, netClearanceCm))
-            };
+            return { dist: Number(x.toFixed(1)), netCm: Math.round(Math.max(0, netClearanceCm)) };
         }
 
         function formatJstTime(date = new Date()) {
             return date.toLocaleTimeString('ja-JP', {
-                timeZone: 'Asia/Tokyo',
-                hour: '2-digit',
-                minute: '2-digit',
-                second: '2-digit',
-                hour12: false
+                timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
             });
         }
 
         function formatJstDate(date = new Date()) {
             const parts = new Intl.DateTimeFormat('ja-JP', {
-                timeZone: 'Asia/Tokyo',
-                year: 'numeric',
-                month: '2-digit',
-                day: '2-digit'
+                timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit'
             }).formatToParts(date);
             const y = parts.find(p => p.type === 'year')?.value || '2026';
             const m = parts.find(p => p.type === 'month')?.value || '01';
@@ -467,20 +553,15 @@
         }
 
         function normalizedToMeters(nx, ny) {
-            const xM = ((nx - 0.5) * 10.97).toFixed(2);
-            const yM = (ny * 23.77).toFixed(2);
-            return { xM, yM };
+            return { xM: ((nx - 0.5) * 10.97).toFixed(2), yM: (ny * 23.77).toFixed(2) };
         }
 
         function drawCourt() {
             courtCtx.clearRect(0, 0, courtCanvas.width, courtCanvas.height);
-
             courtCtx.fillStyle = '#2563eb';
             courtCtx.fillRect(0, 0, courtCanvas.width, courtCanvas.height);
-
             courtCtx.fillStyle = '#1d4ed8';
             courtCtx.fillRect(PAD_X, PAD_Y, COURT_W, COURT_H);
-
             courtCtx.strokeStyle = '#ffffff';
             courtCtx.lineWidth = 3;
             courtCtx.strokeRect(PAD_X, PAD_Y, COURT_W, COURT_H);
@@ -499,12 +580,9 @@
             courtCtx.strokeStyle = '#ffffff';
             courtCtx.lineWidth = 2.5;
             courtCtx.beginPath();
-            courtCtx.moveTo(PAD_X, topSrvY);
-            courtCtx.lineTo(PAD_X + COURT_W, topSrvY);
-            courtCtx.moveTo(PAD_X, botSrvY);
-            courtCtx.lineTo(PAD_X + COURT_W, botSrvY);
-            courtCtx.moveTo(PAD_X + COURT_W * 0.5, topSrvY);
-            courtCtx.lineTo(PAD_X + COURT_W * 0.5, botSrvY);
+            courtCtx.moveTo(PAD_X, topSrvY); courtCtx.lineTo(PAD_X + COURT_W, topSrvY);
+            courtCtx.moveTo(PAD_X, botSrvY); courtCtx.lineTo(PAD_X + COURT_W, botSrvY);
+            courtCtx.moveTo(PAD_X + COURT_W * 0.5, topSrvY); courtCtx.lineTo(PAD_X + COURT_W * 0.5, botSrvY);
             courtCtx.stroke();
 
             if (showLinesCheck.checked && courtDots.length > 1) {
@@ -514,8 +592,7 @@
                 courtDots.forEach((d, idx) => {
                     const px = PAD_X + d.nx * COURT_W;
                     const py = PAD_Y + d.ny * COURT_H;
-                    if (idx === 0) courtCtx.moveTo(px, py);
-                    else courtCtx.lineTo(px, py);
+                    if (idx === 0) courtCtx.moveTo(px, py); else courtCtx.lineTo(px, py);
                 });
                 courtCtx.stroke();
             }
@@ -527,12 +604,9 @@
                 const alpha = 0.35 + ageRatio * 0.65;
                 const px = PAD_X + d.nx * COURT_W;
                 const py = PAD_Y + d.ny * COURT_H;
-
                 courtCtx.beginPath();
                 courtCtx.arc(px, py, radius, 0, Math.PI * 2);
-                courtCtx.fillStyle = idx === total - 1
-                    ? 'rgba(250, 204, 21, 0.98)'
-                    : `rgba(251, 146, 60, ${alpha.toFixed(2)})`;
+                courtCtx.fillStyle = idx === total - 1 ? 'rgba(250, 204, 21, 0.98)' : `rgba(251, 146, 60, ${alpha.toFixed(2)})`;
                 courtCtx.fill();
                 courtCtx.lineWidth = idx === total - 1 ? 2.5 : 1.2;
                 courtCtx.strokeStyle = '#0f172a';
@@ -554,22 +628,12 @@
             const clampedX = Math.max(0.02, Math.min(0.98, nx));
             const clampedY = Math.max(0.02, Math.min(0.98, ny));
             const { xM, yM } = normalizedToMeters(clampedX, clampedY);
-
             courtDots.push({
-                timeStr,
-                nx: Number(clampedX.toFixed(3)),
-                ny: Number(clampedY.toFixed(3)),
-                xM,
-                yM,
-                source: sourceLabel,
-                speed: Number(speed).toFixed(1),
-                spin: Math.round(spin),
+                timeStr, nx: Number(clampedX.toFixed(3)), ny: Number(clampedY.toFixed(3)),
+                xM, yM, source: sourceLabel, speed: Number(speed).toFixed(1), spin: Math.round(spin),
                 memo: getActiveMemoText()
             });
-
-            if (isCourtMode && !isSleeping) {
-                drawCourt();
-            }
+            if (viewMode === 'court' && !isSleeping) drawCourt();
         }
 
         function recordSwingToCourt(strokeCode, headSpeed, spinRpm, jstTimeStr) {
@@ -579,9 +643,8 @@
             } else {
                 const pos = SAMPLE_POSITIONS[samplePosIdx % SAMPLE_POSITIONS.length];
                 samplePosIdx++;
-                const jx = (Math.random() - 0.5) * 0.04;
-                const jy = (Math.random() - 0.5) * 0.04;
-                addCourtDot(pos.nx + jx, pos.ny + jy, `${strokeCode}_${pos.label}`, headSpeed, spinRpm, jstTimeStr);
+                addCourtDot(pos.nx + (Math.random() - 0.5) * 0.04, pos.ny + (Math.random() - 0.5) * 0.04,
+                    `${strokeCode}_${pos.label}`, headSpeed, spinRpm, jstTimeStr);
             }
         }
 
@@ -589,9 +652,7 @@
             const trimmed = (newMemo || '').trim();
             courtDots.forEach(d => { d.memo = trimmed; });
             recordedShots.forEach(s => { s.memo = trimmed; });
-            if (Array.isArray(activeCsvShots)) {
-                activeCsvShots.forEach(s => { s.memo = trimmed; });
-            }
+            if (Array.isArray(activeCsvShots)) activeCsvShots.forEach(s => { s.memo = trimmed; });
 
             if (selectedLogId) {
                 const logs = loadPastLogs();
@@ -613,54 +674,33 @@
 
         courtCanvas.addEventListener('click', (e) => {
             const rect = courtCanvas.getBoundingClientRect();
-            const scaleX = courtCanvas.width / rect.width;
-            const scaleY = courtCanvas.height / rect.height;
-            const cx = (e.clientX - rect.left) * scaleX;
-            const cy = (e.clientY - rect.top) * scaleY;
-
+            const cx = (e.clientX - rect.left) * (courtCanvas.width / rect.width);
+            const cy = (e.clientY - rect.top) * (courtCanvas.height / rect.height);
             const nx = (cx - PAD_X) / COURT_W;
             const ny = (cy - PAD_Y) / COURT_H;
-            if (nx >= -0.05 && nx <= 1.05 && ny >= -0.05 && ny <= 1.05) {
-                addCourtDot(nx, ny, 'TAP');
-            }
+            if (nx >= -0.05 && nx <= 1.05 && ny >= -0.05 && ny <= 1.05) addCourtDot(nx, ny, 'TAP');
         });
 
         addTestDotBtn.addEventListener('click', () => {
             const pos = SAMPLE_POSITIONS[samplePosIdx % SAMPLE_POSITIONS.length];
             samplePosIdx++;
-            addCourtDot(
-                pos.nx + (Math.random() - 0.5) * 0.05,
-                pos.ny + (Math.random() - 0.5) * 0.05,
-                pos.label,
-                70 + Math.random() * 35,
-                900 + Math.random() * 900
-            );
+            addCourtDot(pos.nx + (Math.random() - 0.5) * 0.05, pos.ny + (Math.random() - 0.5) * 0.05,
+                pos.label, 70 + Math.random() * 35, 900 + Math.random() * 900);
         });
 
-        clearCourtDotsBtn.addEventListener('click', () => {
-            courtDots = [];
-            drawCourt();
-        });
-
-        showLinesCheck.addEventListener('change', () => {
-            if (isCourtMode) drawCourt();
-        });
+        clearCourtDotsBtn.addEventListener('click', () => { courtDots = []; drawCourt(); });
+        showLinesCheck.addEventListener('change', () => { if (viewMode === 'court') drawCourt(); });
 
         function checkPassword() {
             try {
                 const saved = sessionStorage.getItem("app_auth");
                 if (saved === SECRET_PASS) return true;
                 const input = prompt("【限定アクセス】パスワードを入力してください:");
-                if (input === SECRET_PASS) {
-                    sessionStorage.setItem("app_auth", input);
-                    return true;
-                }
+                if (input === SECRET_PASS) { sessionStorage.setItem("app_auth", input); return true; }
                 document.getElementById('appRoot').innerHTML =
                     "<div style='margin-top:80px;'><h2>🔒 パスワード保護されています</h2><p>正しいパスワードを入力して再読み込みしてください。</p></div>";
                 return false;
-            } catch (e) {
-                return true;
-            }
+            } catch (e) { return true; }
         }
 
         function registerServiceWorkerSafely() {
@@ -669,10 +709,7 @@
             }
         }
 
-        function setCsvButtonsEnabled(enabled) {
-            exportBtn.disabled = !enabled;
-            shareBtn.disabled = !enabled;
-        }
+        function setCsvButtonsEnabled(enabled) { exportBtn.disabled = !enabled; shareBtn.disabled = !enabled; }
 
         const ctx = document.getElementById('analyticsChart').getContext('2d');
         const analyticsChart = new Chart(ctx, {
@@ -685,13 +722,9 @@
                 ]
             },
             options: {
-                responsive: true,
-                animation: false,
+                responsive: true, animation: false,
                 scales: {
-                    x: {
-                        display: true,
-                        ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 }
-                    },
+                    x: { display: true, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } },
                     ySpeed: { type: 'linear', position: 'left', min: 0, max: MAX_SPEED_KMH, title: { display: true, text: 'km/h' } },
                     ySpin:  { type: 'linear', position: 'right', min: 0, max: 3500, grid: { drawOnChartArea: false }, title: { display: true, text: 'rpm' } }
                 }
@@ -701,36 +734,24 @@
         function syncSpeedAxisMax() {
             const ds = analyticsChart.data.datasets[0]?.data || [];
             const peakInChart = ds.reduce((m, v) => Math.max(m, Number(v) || 0), 0);
-            analyticsChart.options.scales.ySpeed.max = peakInChart > MAX_SPEED_KMH
-                ? Math.ceil(peakInChart / 20) * 20
-                : MAX_SPEED_KMH;
+            analyticsChart.options.scales.ySpeed.max = peakInChart > MAX_SPEED_KMH ? Math.ceil(peakInChart / 20) * 20 : MAX_SPEED_KMH;
         }
 
         async function setSleepMode(enable) {
             isSleeping = enable;
             if (enable) {
-                sleepOverlay.classList.add('active');
-                sleepBtn.classList.add('active');
-                sleepInfo.textContent = isRecording
-                    ? "記録を継続しながら画面描画を抑えています。"
-                    : "画面描画を抑えて待機しています。";
+                sleepOverlay.classList.add('active'); sleepBtn.classList.add('active');
+                sleepInfo.textContent = isRecording ? "記録を継続しながら画面描画を抑えています。" : "画面描画を抑えて待機しています。";
                 if ('wakeLock' in navigator && navigator.wakeLock && wakeLockSentinel) {
                     try { await wakeLockSentinel.release(); } catch (e) {}
                     wakeLockSentinel = null;
                 }
             } else {
-                sleepOverlay.classList.remove('active');
-                sleepBtn.classList.remove('active');
-                if (isCourtMode) {
-                    drawCourt();
-                } else {
-                    syncSpeedAxisMax();
-                    analyticsChart.update();
-                }
+                sleepOverlay.classList.remove('active'); sleepBtn.classList.remove('active');
+                if (viewMode === 'court') drawCourt();
+                else if (viewMode === 'analytics') { syncSpeedAxisMax(); analyticsChart.update(); }
                 if ('wakeLock' in navigator && navigator.wakeLock && document.visibilityState === 'visible') {
-                    try {
-                        wakeLockSentinel = await navigator.wakeLock.request('screen');
-                    } catch (e) {}
+                    try { wakeLockSentinel = await navigator.wakeLock.request('screen'); } catch (e) {}
                 }
             }
         }
@@ -748,16 +769,13 @@
                     ? { dist: Number(s.dist) || 0, netCm: Math.round(Number(s.netCm) || 0) }
                     : simulateTrajectory(sp, rp);
                 const memoVal = s.memo !== undefined ? s.memo : fallbackMemo;
-                const safeMemo = `"${String(memoVal || '').replace(/"/g, '""')}"`;
-                csv += `${idx + 1},${s.timeStr},${s.type},${sp.toFixed(1)},${rp},${sim.dist.toFixed(1)},${sim.netCm},${safeMemo}\n`;
+                csv += `${idx + 1},${s.timeStr},${s.type},${sp.toFixed(1)},${rp},${sim.dist.toFixed(1)},${sim.netCm},"${String(memoVal || '').replace(/"/g, '""')}"\n`;
             });
-
             if (courtDots.length > 0) {
                 csv += "\nコート点々ログ\nNo,実時刻(JST),位置/種別,X座標(m),Y座標(m),速度(km/h),スピン(rpm),メモ\n";
                 courtDots.forEach((d, i) => {
                     const memoVal = d.memo !== undefined ? d.memo : fallbackMemo;
-                    const safeMemo = `"${String(memoVal || '').replace(/"/g, '""')}"`;
-                    csv += `${i + 1},${d.timeStr},${d.source},${d.xM},${d.yM},${d.speed},${d.spin},${safeMemo}\n`;
+                    csv += `${i + 1},${d.timeStr},${d.source},${d.xM},${d.yM},${d.speed},${d.spin},"${String(memoVal || '').replace(/"/g, '""')}"\n`;
                 });
             }
             return csv;
@@ -771,15 +789,11 @@
 
         exportBtn.addEventListener('click', () => {
             if ((!activeCsvShots || activeCsvShots.length === 0) && courtDots.length === 0) return;
-            const csvText = buildCsvString(activeCsvShots || []);
-            const blob = new Blob(["\uFEFF" + csvText], { type: 'text/csv;charset=utf-8;' });
+            const blob = new Blob(["\uFEFF" + buildCsvString(activeCsvShots || [])], { type: 'text/csv;charset=utf-8;' });
             const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
-            link.href = url;
-            link.download = getCsvFilename(activeCsvShots || []);
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
+            link.href = url; link.download = getCsvFilename(activeCsvShots || []);
+            document.body.appendChild(link); link.click(); document.body.removeChild(link);
             setTimeout(() => URL.revokeObjectURL(url), 1000);
         });
 
@@ -787,165 +801,86 @@
             if ((!activeCsvShots || activeCsvShots.length === 0) && courtDots.length === 0) return;
             const csvText = buildCsvString(activeCsvShots || []);
             const fileName = getCsvFilename(activeCsvShots || []);
-
             try {
                 const file = new File(["\uFEFF" + csvText], fileName, { type: 'text/csv' });
                 if (navigator.canShare && navigator.canShare({ files: [file] })) {
-                    await navigator.share({
-                        title: fileName,
-                        text: `XIAO Tennis ログ (${(activeCsvShots || []).length}打 / ${courtDots.length}点)`,
-                        files: [file]
-                    });
+                    await navigator.share({ title: fileName, text: `XIAO Tennis ログ (${(activeCsvShots || []).length}打 / ${courtDots.length}点)`, files: [file] });
                     return;
                 }
-            } catch (err) {
-                if (err && err.name === 'AbortError') return;
-            }
-
+            } catch (err) { if (err && err.name === 'AbortError') return; }
             if (navigator.clipboard && navigator.clipboard.writeText) {
-                try {
-                    await navigator.clipboard.writeText(csvText);
-                    alert("共有シート非対応環境のため、CSVデータをクリップボードにコピーしました。");
-                    return;
-                } catch (e) {}
+                try { await navigator.clipboard.writeText(csvText); alert("共有シート非対応環境のため、CSVデータをクリップボードにコピーしました。"); return; } catch (e) {}
             }
             alert("このブラウザでは共有できません。「📥 CSV出力」からダウンロードしてください。");
         });
 
         function loadPastLogs() {
-            try {
-                const raw = localStorage.getItem(STORAGE_KEY);
-                const parsed = raw ? JSON.parse(raw) : [];
-                return Array.isArray(parsed) ? parsed : [];
-            } catch (e) {
-                return [];
-            }
+            try { const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); return Array.isArray(parsed) ? parsed : []; } catch (e) { return []; }
         }
-
         function savePastLogs(logs) {
-            try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(logs.slice(0, 30)));
-            } catch (e) {}
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(logs.slice(0, 30))); } catch (e) {}
         }
 
         function saveCurrentSessionToPastLogs(shots) {
             if (!shots || shots.length === 0) return;
             const now = new Date();
             const logs = loadPastLogs();
-            const currentMemo = getActiveMemoText();
             const newId = String(now.getTime());
-            const entry = {
-                id: newId,
-                dateStr: formatJstDate(now),
-                startTime: shots[0].timeStr,
-                endTime: shots[shots.length - 1].timeStr,
-                count: shots.length,
-                memo: currentMemo,
-                shots: shots,
-                dots: courtDots.slice()
-            };
+            logs.unshift({
+                id: newId, dateStr: formatJstDate(now), startTime: shots[0].timeStr, endTime: shots[shots.length - 1].timeStr,
+                count: shots.length, memo: getActiveMemoText(), shots, dots: courtDots.slice()
+            });
             selectedLogId = newId;
-            logs.unshift(entry);
             savePastLogs(logs);
             renderPastLogsList();
         }
 
         function applyShotsSummaryToCards(shots, options = {}) {
             const updateTrajectoryAvg = options.updateTrajectoryAvg === true;
-
             if (!Array.isArray(shots) || shots.length === 0) {
-                speedMaxEl.textContent = '0.0';
-                speedAveEl.textContent = '0.0';
-                spinMaxEl.textContent = '0';
-                spinAveEl.textContent = '0';
-                shotCountEl.textContent = '0';
-                cntForeEl.textContent = '0';
-                cntBackEl.textContent = '0';
-                cntServeEl.textContent = '0';
-                cntSmashEl.textContent = '0';
-                if (updateTrajectoryAvg) {
-                    distValEl.textContent = '0.0';
-                    netValEl.textContent = '0';
-                    courtJudgeEl.textContent = '-';
-                    courtJudgeEl.className = 'judgement in-court';
-                }
+                speedMaxEl.textContent = '0.0'; speedAveEl.textContent = '0.0'; spinMaxEl.textContent = '0'; spinAveEl.textContent = '0';
+                shotCountEl.textContent = '0'; cntForeEl.textContent = '0'; cntBackEl.textContent = '0'; cntServeEl.textContent = '0'; cntSmashEl.textContent = '0';
+                if (updateTrajectoryAvg) { distValEl.textContent = '0.0'; netValEl.textContent = '0'; courtJudgeEl.textContent = '-'; courtJudgeEl.className = 'judgement in-court'; }
                 return;
             }
-
-            let maxSpeed = 0, sumSpeed = 0;
-            let maxSpin = 0, sumSpin = 0;
-            let sumDist = 0, sumNetCm = 0;
+            let maxSpeed = 0, sumSpeed = 0, maxSpin = 0, sumSpin = 0, sumDist = 0, sumNetCm = 0;
             const counts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
-
             shots.forEach((s) => {
-                const sp = clampSpeed(s.speed);
-                const rp = clampSpin(s.spin);
-                if (sp > maxSpeed) maxSpeed = sp;
-                sumSpeed += sp;
-                if (rp > maxSpin) maxSpin = rp;
-                sumSpin += rp;
-                if (counts[s.type] !== undefined) {
-                    counts[s.type]++;
-                }
-
+                const sp = clampSpeed(s.speed), rp = clampSpin(s.spin);
+                if (sp > maxSpeed) maxSpeed = sp; sumSpeed += sp;
+                if (rp > maxSpin) maxSpin = rp; sumSpin += rp;
+                if (counts[s.type] !== undefined) counts[s.type]++;
                 if (updateTrajectoryAvg) {
-                    const hasStoredDist = s.dist !== undefined && s.dist !== null && Number.isFinite(Number(s.dist)) && Number(s.dist) > 0;
-                    const hasStoredNet = s.netCm !== undefined && s.netCm !== null && Number.isFinite(Number(s.netCm));
-                    const sim = (hasStoredDist && hasStoredNet)
-                        ? { dist: Number(s.dist), netCm: Number(s.netCm) }
-                        : simulateTrajectory(sp, rp);
-                    sumDist += sim.dist;
-                    sumNetCm += Math.max(0, sim.netCm);
+                    const hasDist = s.dist !== undefined && Number.isFinite(Number(s.dist)) && Number(s.dist) > 0;
+                    const hasNet = s.netCm !== undefined && Number.isFinite(Number(s.netCm));
+                    const sim = (hasDist && hasNet) ? { dist: Number(s.dist), netCm: Number(s.netCm) } : simulateTrajectory(sp, rp);
+                    sumDist += sim.dist; sumNetCm += Math.max(0, sim.netCm);
                 }
             });
-
-            speedMaxEl.textContent = maxSpeed.toFixed(1);
-            speedAveEl.textContent = (sumSpeed / shots.length).toFixed(1);
-            spinMaxEl.textContent = Math.round(maxSpin);
-            spinAveEl.textContent = Math.round(sumSpin / shots.length);
+            speedMaxEl.textContent = maxSpeed.toFixed(1); speedAveEl.textContent = (sumSpeed / shots.length).toFixed(1);
+            spinMaxEl.textContent = String(Math.round(maxSpin)); spinAveEl.textContent = String(Math.round(sumSpin / shots.length));
             shotCountEl.textContent = String(shots.length);
-
-            cntForeEl.textContent = String(counts.FOREHAND);
-            cntBackEl.textContent = String(counts.BACKHAND);
-            cntServeEl.textContent = String(counts.SERVE);
-            cntSmashEl.textContent = String(counts.SMASH);
-
+            cntForeEl.textContent = String(counts.FOREHAND); cntBackEl.textContent = String(counts.BACKHAND);
+            cntServeEl.textContent = String(counts.SERVE); cntSmashEl.textContent = String(counts.SMASH);
             if (updateTrajectoryAvg) {
-                const aveDist = sumDist / shots.length;
-                const aveNetCm = Math.round(sumNetCm / shots.length);
-                distValEl.textContent = aveDist.toFixed(1);
-                netValEl.textContent = String(aveNetCm);
-
-                if (aveNetCm > 0 && aveDist <= 23.77) {
-                    courtJudgeEl.textContent = "IN";
-                    courtJudgeEl.className = "judgement in-court";
-                } else {
-                    courtJudgeEl.textContent = "OUT";
-                    courtJudgeEl.className = "judgement out-court";
-                }
+                const aveDist = sumDist / shots.length, aveNetCm = Math.round(sumNetCm / shots.length);
+                distValEl.textContent = aveDist.toFixed(1); netValEl.textContent = String(aveNetCm);
+                if (aveNetCm > 0 && aveDist <= 23.77) { courtJudgeEl.textContent = "IN"; courtJudgeEl.className = "judgement in-court"; }
+                else { courtJudgeEl.textContent = "OUT"; courtJudgeEl.className = "judgement out-court"; }
             }
         }
 
         function escapeHtml(str) {
-            return String(str || '')
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;');
+            return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         }
 
         function renderPastLogsList() {
             const logs = loadPastLogs();
-            if (logs.length === 0) {
-                pastLogsContainer.innerHTML = '<p class="muted">保存された過去ログはありません。</p>';
-                return;
-            }
-
+            if (logs.length === 0) { pastLogsContainer.innerHTML = '<p class="muted">保存された過去ログはありません。</p>'; return; }
             pastLogsContainer.innerHTML = '';
             logs.forEach((log) => {
                 const item = document.createElement('div');
                 item.className = 'history-item';
-
                 const dotCount = Array.isArray(log.dots) ? log.dots.length : 0;
                 const logMemo = (log.memo !== undefined ? log.memo : (log.dots && log.dots[0] && log.dots[0].memo) || '').trim();
                 const info = document.createElement('div');
@@ -955,10 +890,8 @@
 
                 const actions = document.createElement('div');
                 actions.className = 'history-actions';
-
                 const viewBtn = document.createElement('button');
-                viewBtn.className = 'btn-view-sm';
-                viewBtn.textContent = '表示・CSV';
+                viewBtn.className = 'btn-view-sm'; viewBtn.textContent = '表示・CSV';
                 viewBtn.addEventListener('click', () => {
                     selectedLogId = log.id;
                     activeCsvShots = Array.isArray(log.shots) ? log.shots : [];
@@ -972,14 +905,12 @@
                 });
 
                 const editMemoBtn = document.createElement('button');
-                editMemoBtn.className = 'btn-memo-sm';
-                editMemoBtn.textContent = 'メモ編集';
+                editMemoBtn.className = 'btn-memo-sm'; editMemoBtn.textContent = 'メモ編集';
                 editMemoBtn.addEventListener('click', () => {
                     const currentVal = (log.memo !== undefined ? log.memo : (log.dots && log.dots[0] && log.dots[0].memo) || '').trim();
                     const nextVal = prompt('練習内容などのメモを入力・追記してください:', currentVal);
                     if (nextVal === null) return;
                     const trimmed = nextVal.trim();
-
                     const allLogs = loadPastLogs();
                     const target = allLogs.find(x => x.id === log.id);
                     if (target) {
@@ -988,56 +919,41 @@
                         if (Array.isArray(target.shots)) target.shots.forEach(s => { s.memo = trimmed; });
                         savePastLogs(allLogs);
                     }
-
                     if (selectedLogId === log.id) {
                         syncMemoControlsFromText(trimmed);
                         courtDots.forEach(d => { d.memo = trimmed; });
-                        if (Array.isArray(activeCsvShots)) {
-                            activeCsvShots.forEach(s => { s.memo = trimmed; });
-                        }
+                        if (Array.isArray(activeCsvShots)) activeCsvShots.forEach(s => { s.memo = trimmed; });
                     }
                     renderPastLogsList();
                 });
 
                 const delBtn = document.createElement('button');
-                delBtn.className = 'btn-danger-sm';
-                delBtn.textContent = '削除';
+                delBtn.className = 'btn-danger-sm'; delBtn.textContent = '削除';
                 delBtn.addEventListener('click', () => {
                     if (selectedLogId === log.id) selectedLogId = null;
-                    const nextLogs = loadPastLogs().filter(x => x.id !== log.id);
-                    savePastLogs(nextLogs);
+                    savePastLogs(loadPastLogs().filter(x => x.id !== log.id));
                     renderPastLogsList();
                 });
 
-                actions.appendChild(viewBtn);
-                actions.appendChild(editMemoBtn);
-                actions.appendChild(delBtn);
-                item.appendChild(info);
-                item.appendChild(actions);
+                actions.appendChild(viewBtn); actions.appendChild(editMemoBtn); actions.appendChild(delBtn);
+                item.appendChild(info); item.appendChild(actions);
                 pastLogsContainer.appendChild(item);
             });
         }
 
         clearAllLogsBtn.addEventListener('click', () => {
             if (!confirm("保存されている過去ログをすべて削除しますか？")) return;
-            selectedLogId = null;
-            savePastLogs([]);
-            renderPastLogsList();
+            selectedLogId = null; savePastLogs([]); renderPastLogsList();
         });
 
         function buildFallbackShotsFromHistory() {
-            const nowMs = Date.now();
-            const currentMemo = getActiveMemoText();
+            const nowMs = Date.now(), currentMemo = getActiveMemoText();
             return shotHistory.speeds.map((sp, idx) => {
-                const clampedSp = clampSpeed(sp);
-                const clampedRp = Math.round(clampSpin(shotHistory.spins[idx] || 0));
+                const clampedSp = clampSpeed(sp), clampedRp = Math.round(clampSpin(shotHistory.spins[idx] || 0));
                 const sim = simulateTrajectory(clampedSp, clampedRp);
                 return {
-                    timeStr: shotHistory.times[idx] || formatJstTime(new Date(nowMs)),
-                    timestamp: nowMs,
-                    type: shotHistory.types[idx] || "FOREHAND",
-                    speed: clampedSp.toFixed(1),
-                    spin: clampedRp,
+                    timeStr: shotHistory.times[idx] || formatJstTime(new Date(nowMs)), timestamp: nowMs,
+                    type: shotHistory.types[idx] || "FOREHAND", speed: clampedSp.toFixed(1), spin: clampedRp,
                     dist: shotHistory.dists[idx] !== undefined ? Number(shotHistory.dists[idx]).toFixed(1) : sim.dist.toFixed(1),
                     netCm: shotHistory.netCms[idx] !== undefined ? Math.round(Number(shotHistory.netCms[idx])) : sim.netCm,
                     memo: currentMemo
@@ -1047,207 +963,103 @@
 
         recBtn.addEventListener('click', () => {
             if (!isRecording) {
-                isRecording = true;
-                selectedLogId = null;
-                recordedShots = [];
-                courtDots = [];
-                activeCsvShots = [];
-                setCsvButtonsEnabled(false);
-                drawCourt();
-
-                recBtn.textContent = "⏹ 記録終了";
-                recBtn.className = "btn-rec-stop";
-                recDot.style.display = "inline-block";
+                isRecording = true; selectedLogId = null; recordedShots = []; courtDots = []; activeCsvShots = [];
+                setCsvButtonsEnabled(false); drawCourt();
+                recBtn.textContent = "⏹ 記録終了"; recBtn.className = "btn-rec-stop"; recDot.style.display = "inline-block";
                 chartTitle.textContent = "プレイログ記録中（JST）...";
-
                 switchToRealtimeGraph();
             } else {
                 isRecording = false;
-                if (isSwinging && currentSwingPeak) {
-                    finalizeCurrentPeak();
-                }
-
-                recBtn.textContent = "▶ 記録開始";
-                recBtn.className = "btn-rec-start";
-                recDot.style.display = "none";
-
-                const finalShots = recordedShots.length > 0
-                    ? recordedShots.slice()
-                    : buildFallbackShotsFromHistory();
-
+                if (isSwinging && currentSwingPeak) finalizeCurrentPeak();
+                recBtn.textContent = "▶ 記録開始"; recBtn.className = "btn-rec-start"; recDot.style.display = "none";
+                const finalShots = recordedShots.length > 0 ? recordedShots.slice() : buildFallbackShotsFromHistory();
                 if (finalShots.length > 0 || courtDots.length > 0) {
-                    activeCsvShots = finalShots;
-                    setCsvButtonsEnabled(true);
+                    activeCsvShots = finalShots; setCsvButtonsEnabled(true);
                     saveCurrentSessionToPastLogs(activeCsvShots);
                     applyShotsSummaryToCards(activeCsvShots, { updateTrajectoryAvg: true });
                     chartTitle.textContent = `プレイログ結果（全 ${activeCsvShots.length} 打 / JST・平均表示）`;
-                    renderHistoryGraph(activeCsvShots);
-                    drawCourt();
+                    renderHistoryGraph(activeCsvShots); drawCourt();
                 } else {
-                    setCsvButtonsEnabled(false);
-                    chartTitle.textContent = "プレイログ結果（0 打）";
+                    setCsvButtonsEnabled(false); chartTitle.textContent = "プレイログ結果（0 打）";
                     alert("記録中に打撃が検出されませんでした。");
                 }
             }
         });
 
         resetBtn.addEventListener('click', () => {
-            isRecording = false;
-            selectedLogId = null;
-            recBtn.textContent = "▶ 記録開始";
-            recBtn.className = "btn-rec-start";
-            recDot.style.display = "none";
-
+            isRecording = false; selectedLogId = null;
+            recBtn.textContent = "▶ 記録開始"; recBtn.className = "btn-rec-start"; recDot.style.display = "none";
             shotHistory = { speeds: [], spins: [], times: [], types: [], dists: [], netCms: [] };
             strokeCounts = { FOREHAND: 0, BACKHAND: 0, SERVE: 0, SMASH: 0 };
-            recordedShots = [];
-            courtDots = [];
-            activeCsvShots = [];
-            isSwinging = false;
-            currentSwingPeak = null;
-            lastPeakUpdateMs = 0;
-            lastImpactMs = 0;
-
+            recordedShots = []; courtDots = []; activeCsvShots = [];
+            isSwinging = false; currentSwingPeak = null; lastPeakUpdateMs = 0; lastImpactMs = 0;
             applyShotsSummaryToCards([], { updateTrajectoryAvg: true });
-            strokeTypeBadge.textContent = '--';
-            strokeTypeBadge.className = 'stroke-badge type-unknown';
-
-            setCsvButtonsEnabled(false);
-            switchToRealtimeGraph();
-            drawCourt();
+            strokeTypeBadge.textContent = '--'; strokeTypeBadge.className = 'stroke-badge type-unknown';
+            setCsvButtonsEnabled(false); switchToRealtimeGraph(); drawCourt();
         });
 
         connectBtn.addEventListener('click', async () => {
-            if (!navigator.bluetooth) {
-                alert("Web Bluetooth APIに対応していません（Bluefyや対応ブラウザをご利用ください）。");
-                return;
-            }
-
+            if (!navigator.bluetooth) { alert("Web Bluetooth APIに対応していません（Bluefyや対応ブラウザをご利用ください）。"); return; }
             try {
                 statusText.textContent = "ステータス: デバイスを検索中...";
-                const device = await navigator.bluetooth.requestDevice({
-                    acceptAllDevices: true,
-                    optionalServices: [SERVICE_UUID, BATTERY_SERVICE_UUID]
-                });
-
+                const device = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: [SERVICE_UUID, BATTERY_SERVICE_UUID] });
                 statusText.textContent = "ステータス: 接続中...";
                 const server = await device.gatt.connect();
-
                 const service = await server.getPrimaryService(SERVICE_UUID);
                 const characteristic = await service.getCharacteristic(CHARACTERISTIC_UUID);
-
                 await characteristic.startNotifications();
                 characteristic.addEventListener('characteristicvaluechanged', handleData);
-
                 try {
                     const batteryService = await server.getPrimaryService(BATTERY_SERVICE_UUID);
                     const batteryChar = await batteryService.getCharacteristic(BATTERY_LEVEL_UUID);
-
-                    const initialValue = await batteryChar.readValue();
-                    updateBatteryFromDataView(initialValue);
-
+                    updateBatteryFromDataView(await batteryChar.readValue());
                     await batteryChar.startNotifications();
-                    batteryChar.addEventListener('characteristicvaluechanged', (e) => {
-                        updateBatteryFromDataView(e.target.value);
-                    });
-                } catch (battErr) {
-                    batteryStatusEl.textContent = "未対応";
-                }
-
+                    batteryChar.addEventListener('characteristicvaluechanged', (e) => updateBatteryFromDataView(e.target.value));
+                } catch (battErr) { batteryStatusEl.textContent = "未対応"; }
                 statusText.textContent = "ステータス: 接続完了（テニス計測中）";
-                connectBtn.disabled = true;
-                recBtn.disabled = false;
-            } catch (error) {
-                const errMsg = error && error.message ? error.message : String(error);
-                statusText.textContent = "エラー: " + errMsg;
-            }
+                connectBtn.disabled = true; recBtn.disabled = false;
+            } catch (error) { statusText.textContent = "エラー: " + (error && error.message ? error.message : String(error)); }
         });
 
         function updateBatteryFromDataView(dataView) {
             if (!dataView) return;
-            let pct = 0;
-            let mvText = "--";
-
-            if (dataView.byteLength >= 2) {
-                const mv = dataView.getUint16(0, true);
-                mvText = String(mv);
-                pct = Math.round(((mv - 3300) / (4200 - 3300)) * 100);
-            } else if (dataView.byteLength === 1) {
-                pct = dataView.getUint8(0);
-            }
-
+            let pct = 0, mvText = "--";
+            if (dataView.byteLength >= 2) { const mv = dataView.getUint16(0, true); mvText = String(mv); pct = Math.round(((mv - 3300) / (4200 - 3300)) * 100); }
+            else if (dataView.byteLength === 1) pct = dataView.getUint8(0);
             pct = Math.max(0, Math.min(100, pct));
-            batteryValEl.textContent = pct;
-            batteryMvEl.textContent = mvText;
-            batteryStatusEl.textContent = pct <= 15 ? "低下" : "正常";
+            batteryValEl.textContent = pct; batteryMvEl.textContent = mvText; batteryStatusEl.textContent = pct <= 15 ? "低下" : "正常";
         }
 
         function finalizeCurrentPeak() {
-            if (!currentSwingPeak || currentSwingPeak.speed <= 0) {
-                isSwinging = false;
-                currentSwingPeak = null;
-                return;
-            }
-            const peakToCommit = currentSwingPeak;
-            isSwinging = false;
-            currentSwingPeak = null;
-            lastImpactMs = Date.now();
+            if (!currentSwingPeak || currentSwingPeak.speed <= 0) { isSwinging = false; currentSwingPeak = null; return; }
+            const peakToCommit = currentSwingPeak; isSwinging = false; currentSwingPeak = null; lastImpactMs = Date.now();
             processImpact(peakToCommit);
         }
 
         function handleData(event) {
-            const nowMs = Date.now();
-            const jstNowStr = formatJstTime(new Date(nowMs));
+            const nowMs = Date.now(), jstNowStr = formatJstTime(new Date(nowMs));
             const value = event.target.value;
             const dataView = new DataView(value.buffer, value.byteOffset, value.byteLength);
-
-            let speedKmh = 0;
-            let spinRpm = 0;
-            let accelMag = 0;
-            let ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0;
-            let presetType = null;
+            let speedKmh = 0, spinRpm = 0, accelMag = 0, ax = 0, ay = 0, az = 0, gx = 0, gy = 0, gz = 0, presetType = null;
 
             if (dataView.byteLength >= 36) {
-                accelMag = dataView.getFloat32(0, true);
-                speedKmh = dataView.getFloat32(4, true);
-                spinRpm  = dataView.getFloat32(8, true);
-                gx       = dataView.getFloat32(24, true);
-                gy       = dataView.getFloat32(28, true);
-                gz       = dataView.getFloat32(32, true);
-
+                accelMag = dataView.getFloat32(0, true); speedKmh = dataView.getFloat32(4, true); spinRpm = dataView.getFloat32(8, true);
+                gx = dataView.getFloat32(24, true); gy = dataView.getFloat32(28, true); gz = dataView.getFloat32(32, true);
                 if (gz > 150) presetType = "SERVE";
                 else if (gx < -100) presetType = "BACKHAND";
                 else if (accelMag > 5.0 && gz > 100) presetType = "SMASH";
                 else presetType = "FOREHAND";
             } else if (dataView.byteLength >= 24) {
-                ax = dataView.getFloat32(0, true);
-                ay = dataView.getFloat32(4, true);
-                az = dataView.getFloat32(8, true);
-                gx = dataView.getFloat32(12, true);
-                gy = dataView.getFloat32(16, true);
-                gz = dataView.getFloat32(20, true);
-
+                ax = dataView.getFloat32(0, true); ay = dataView.getFloat32(4, true); az = dataView.getFloat32(8, true);
+                gx = dataView.getFloat32(12, true); gy = dataView.getFloat32(16, true); gz = dataView.getFloat32(20, true);
                 const gyroTotalDeg = Math.sqrt(gx * gx + gy * gy + gz * gz);
-                const gyroSpeedKmh = (RACQUET_LENGTH * (gyroTotalDeg * Math.PI / 180.0)) * 3.6;
-                speedKmh = gyroSpeedKmh * 1.15;
-
+                speedKmh = (RACQUET_LENGTH * (gyroTotalDeg * Math.PI / 180.0)) * 3.6 * 1.15;
                 const mainSpinDps = Math.max(Math.abs(gx), Math.abs(gy), Math.abs(gz));
-                if (speedKmh > 10.0) {
-                    const speedComponent = speedKmh * 22.0;
-                    const spinRatio = mainSpinDps / 2000.0;
-                    spinRpm = speedComponent * (0.6 + spinRatio * 0.7);
-                } else {
-                    spinRpm = (mainSpinDps / 6.0) * 2.8;
-                }
+                spinRpm = speedKmh > 10.0 ? (speedKmh * 22.0) * (0.6 + (mainSpinDps / 2000.0) * 0.7) : (mainSpinDps / 6.0) * 2.8;
             }
+            speedKmh = clampSpeed(speedKmh); spinRpm = clampSpin(spinRpm);
 
-            speedKmh = clampSpeed(speedKmh);
-            spinRpm = clampSpin(spinRpm);
-
-            if (!isSleeping && !isCourtMode) {
-                speedValEl.textContent = speedKmh.toFixed(1);
-                spinValEl.textContent = Math.round(spinRpm);
-            }
+            if (!isSleeping && viewMode === 'analytics') { speedValEl.textContent = speedKmh.toFixed(1); spinValEl.textContent = String(Math.round(spinRpm)); }
 
             if (speedKmh >= SWING_THRESHOLD && (nowMs - lastImpactMs > 250)) {
                 if (!isSwinging || !currentSwingPeak) {
@@ -1257,28 +1069,16 @@
                 } else if (speedKmh >= currentSwingPeak.speed) {
                     currentSwingPeak = { speed: speedKmh, spin: spinRpm, accelMag, ax, ay, az, gx, gy, gz, presetType, timeStr: jstNowStr, timestamp: nowMs };
                     lastPeakUpdateMs = nowMs;
-                } else if (speedKmh < currentSwingPeak.speed * 0.65 || (nowMs - lastPeakUpdateMs) >= PEAK_SETTLE_MS) {
-                    finalizeCurrentPeak();
-                }
-            } else if (isSwinging && currentSwingPeak) {
-                if (speedKmh < SWING_THRESHOLD * 0.7 || (nowMs - lastPeakUpdateMs) >= PEAK_SETTLE_MS) {
-                    finalizeCurrentPeak();
-                }
-            }
+                } else if (speedKmh < currentSwingPeak.speed * 0.65 || (nowMs - lastPeakUpdateMs) >= PEAK_SETTLE_MS) finalizeCurrentPeak();
+            } else if (isSwinging && currentSwingPeak && (speedKmh < SWING_THRESHOLD * 0.7 || (nowMs - lastPeakUpdateMs) >= PEAK_SETTLE_MS)) finalizeCurrentPeak();
 
-            if (!isHistoryView && !isSleeping && !isCourtMode) {
+            if (!isHistoryView && !isSleeping && viewMode === 'analytics') {
                 analyticsChart.data.labels.push(jstNowStr);
                 analyticsChart.data.datasets[0].data.push(speedKmh);
                 analyticsChart.data.datasets[1].data.push(spinRpm);
-
-                if (analyticsChart.data.labels.length > maxDataPoints) {
-                    analyticsChart.data.labels.shift();
-                }
-                analyticsChart.data.datasets.forEach(ds => {
-                    if (ds.data.length > maxDataPoints) ds.data.shift();
-                });
-                syncSpeedAxisMax();
-                analyticsChart.update();
+                if (analyticsChart.data.labels.length > maxDataPoints) analyticsChart.data.labels.shift();
+                analyticsChart.data.datasets.forEach(ds => { if (ds.data.length > maxDataPoints) ds.data.shift(); });
+                syncSpeedAxisMax(); analyticsChart.update();
             }
         }
 
@@ -1289,81 +1089,39 @@
                 FOREHAND: { code: "FOREHAND", label: "フォア 🔴",     class: "type-forehand" },
                 BACKHAND: { code: "BACKHAND", label: "バック 🔵",     class: "type-backhand" }
             };
-            if (peak.presetType && typeMap[peak.presetType]) {
-                return typeMap[peak.presetType];
-            }
-
-            const isOverhead = (peak.az < -0.3 || peak.ay > 0.6);
-            if (isOverhead) {
-                return peak.speed > 55.0 ? typeMap.SERVE : typeMap.SMASH;
-            }
+            if (peak.presetType && typeMap[peak.presetType]) return typeMap[peak.presetType];
+            if (peak.az < -0.3 || peak.ay > 0.6) return peak.speed > 55.0 ? typeMap.SERVE : typeMap.SMASH;
             return peak.gz >= 0 ? typeMap.FOREHAND : typeMap.BACKHAND;
         }
 
         function processImpact(peak) {
-            const headSpeed = clampSpeed(peak.speed);
-            const spinRpm = clampSpin(peak.spin);
-            const now = new Date(peak.timestamp || Date.now());
-            const jstTimeStr = peak.timeStr || formatJstTime(now);
-
+            const headSpeed = clampSpeed(peak.speed), spinRpm = clampSpin(peak.spin);
+            const now = new Date(peak.timestamp || Date.now()), jstTimeStr = peak.timeStr || formatJstTime(now);
             const stroke = detectStrokeType(peak);
             strokeCounts[stroke.code]++;
-
             const sim = simulateTrajectory(headSpeed, spinRpm);
-            const distFixed = sim.dist.toFixed(1);
-            const netCmVal = sim.netCm;
 
-            shotHistory.speeds.push(headSpeed);
-            shotHistory.spins.push(spinRpm);
-            shotHistory.times.push(jstTimeStr);
-            shotHistory.types.push(stroke.code);
-            shotHistory.dists.push(sim.dist);
-            shotHistory.netCms.push(netCmVal);
-
+            shotHistory.speeds.push(headSpeed); shotHistory.spins.push(spinRpm); shotHistory.times.push(jstTimeStr);
+            shotHistory.types.push(stroke.code); shotHistory.dists.push(sim.dist); shotHistory.netCms.push(sim.netCm);
             recordSwingToCourt(stroke.code, headSpeed, spinRpm, jstTimeStr);
 
-            const maxSpeed = Math.max(...shotHistory.speeds);
-            const aveSpeed = shotHistory.speeds.reduce((a, b) => a + b, 0) / shotHistory.speeds.length;
-            const maxSpin = Math.max(...shotHistory.spins);
-            const aveSpin = shotHistory.spins.reduce((a, b) => a + b, 0) / shotHistory.spins.length;
-
             if (!isSleeping) {
-                strokeTypeBadge.textContent = stroke.label;
-                strokeTypeBadge.className = `stroke-badge ${stroke.class}`;
-
-                cntForeEl.textContent = strokeCounts.FOREHAND;
-                cntBackEl.textContent = strokeCounts.BACKHAND;
-                cntServeEl.textContent = strokeCounts.SERVE;
-                cntSmashEl.textContent = strokeCounts.SMASH;
-
-                speedMaxEl.textContent = maxSpeed.toFixed(1);
-                speedAveEl.textContent = aveSpeed.toFixed(1);
-                spinMaxEl.textContent = Math.round(maxSpin);
-                spinAveEl.textContent = Math.round(aveSpin);
-                shotCountEl.textContent = shotHistory.speeds.length;
-
-                distValEl.textContent = distFixed;
-                netValEl.textContent = String(netCmVal);
-
-                if (netCmVal > 0 && sim.dist <= 23.77) {
-                    courtJudgeEl.textContent = "IN";
-                    courtJudgeEl.className = "judgement in-court";
-                } else {
-                    courtJudgeEl.textContent = "OUT";
-                    courtJudgeEl.className = "judgement out-court";
-                }
+                strokeTypeBadge.textContent = stroke.label; strokeTypeBadge.className = `stroke-badge ${stroke.class}`;
+                cntForeEl.textContent = strokeCounts.FOREHAND; cntBackEl.textContent = strokeCounts.BACKHAND;
+                cntServeEl.textContent = strokeCounts.SERVE; cntSmashEl.textContent = strokeCounts.SMASH;
+                speedMaxEl.textContent = Math.max(...shotHistory.speeds).toFixed(1);
+                speedAveEl.textContent = (shotHistory.speeds.reduce((a, b) => a + b, 0) / shotHistory.speeds.length).toFixed(1);
+                spinMaxEl.textContent = String(Math.round(Math.max(...shotHistory.spins)));
+                spinAveEl.textContent = String(Math.round(shotHistory.spins.reduce((a, b) => a + b, 0) / shotHistory.spins.length));
+                shotCountEl.textContent = String(shotHistory.speeds.length);
+                distValEl.textContent = sim.dist.toFixed(1); netValEl.textContent = String(sim.netCm);
+                if (sim.netCm > 0 && sim.dist <= 23.77) { courtJudgeEl.textContent = "IN"; courtJudgeEl.className = "judgement in-court"; }
+                else { courtJudgeEl.textContent = "OUT"; courtJudgeEl.className = "judgement out-court"; }
             }
-
             if (isRecording) {
                 recordedShots.push({
-                    timeStr: jstTimeStr,
-                    timestamp: now.getTime(),
-                    type: stroke.code,
-                    speed: headSpeed.toFixed(1),
-                    spin: Math.round(spinRpm),
-                    dist: distFixed,
-                    netCm: netCmVal,
-                    memo: getActiveMemoText()
+                    timeStr: jstTimeStr, timestamp: now.getTime(), type: stroke.code,
+                    speed: headSpeed.toFixed(1), spin: Math.round(spinRpm), dist: sim.dist.toFixed(1), netCm: sim.netCm, memo: getActiveMemoText()
                 });
             }
         }
@@ -1372,30 +1130,476 @@
             isHistoryView = true;
             analyticsChart.data.labels = shots.map(s => s.timeStr);
             analyticsChart.data.datasets[0].data = shots.map(s => clampSpeed(s.speed));
-            analyticsChart.data.datasets[0].pointRadius = 6;
-            analyticsChart.data.datasets[0].showLine = true;
-
+            analyticsChart.data.datasets[0].pointRadius = 6; analyticsChart.data.datasets[0].showLine = true;
             analyticsChart.data.datasets[1].data = shots.map(s => clampSpin(s.spin));
-            analyticsChart.data.datasets[1].pointRadius = 6;
-            analyticsChart.data.datasets[1].showLine = true;
-
-            syncSpeedAxisMax();
-            analyticsChart.update();
+            analyticsChart.data.datasets[1].pointRadius = 6; analyticsChart.data.datasets[1].showLine = true;
+            syncSpeedAxisMax(); analyticsChart.update();
         }
 
         function switchToRealtimeGraph() {
-            isHistoryView = false;
-            chartTitle.textContent = "リアルタイム・スイング解析";
+            isHistoryView = false; chartTitle.textContent = "リアルタイム・スイング解析";
             analyticsChart.data.labels = [];
-            analyticsChart.data.datasets[0].data = [];
-            analyticsChart.data.datasets[0].pointRadius = 2;
-            analyticsChart.data.datasets[0].showLine = true;
-            analyticsChart.data.datasets[1].data = [];
-            analyticsChart.data.datasets[1].pointRadius = 2;
-            analyticsChart.data.datasets[1].showLine = true;
-            analyticsChart.options.scales.ySpeed.max = MAX_SPEED_KMH;
-            analyticsChart.update();
+            analyticsChart.data.datasets.forEach(ds => { ds.data = []; ds.pointRadius = 2; ds.showLine = true; });
+            analyticsChart.options.scales.ySpeed.max = MAX_SPEED_KMH; analyticsChart.update();
         }
+
+        /* ================= 3Dスイング軌道コントローラ ================= */
+        const Swing3DController = (() => {
+            let scene, camera, renderer, racket, trailLine, ballMesh, rippleMesh, impactArrow;
+            let playerGuide, torso, pelvis, shoulderLine, head, spineLine, rightLeg, leftLeg;
+            let mountEl = null, initialized = false, isActiveTab = false, isPlaying = true;
+            let progress = 0, lastTime = performance.now();
+
+            const state = {
+                sourceLabel: 'デモ軌道',
+                shot: 'serve',
+                gender: 'male',
+                hand: 'right',
+                showGuide: false,
+                speedFactor: 0.5,
+                frames: [],
+                impactT: 0.62,
+                impactPos: new THREE.Vector3(),
+                impactDir: new THREE.Vector3(1, 0, 0),
+                impactQuat: new THREE.Quaternion(),
+                maxSpeed: 120,
+                loadedSwingGroups: [] // CSV/JSONから切り出した複数スイング
+            };
+
+            const faceLocalCenter = new THREE.Vector3(0, 0.60, 0);
+            const tipOffset = new THREE.Vector3(0, 0.765, 0);
+            const DEFAULT_CAM = { yaw: -2.25, pitch: 0.42, radius: 4.3, target: new THREE.Vector3(0.2, 1.15, 0) };
+            let cam = { yaw: DEFAULT_CAM.yaw, pitch: DEFAULT_CAM.pitch, radius: DEFAULT_CAM.radius };
+
+            function showError(msg) {
+                const el = document.getElementById('hudError3D');
+                if (el) { el.style.display = 'block'; el.textContent = 'エラー: ' + msg; }
+            }
+
+            function updateCamera() {
+                if (!camera) return;
+                const p = Math.max(-1.2, Math.min(1.35, cam.pitch));
+                camera.position.set(
+                    DEFAULT_CAM.target.x + cam.radius * Math.cos(p) * Math.sin(cam.yaw),
+                    DEFAULT_CAM.target.y + cam.radius * Math.sin(p),
+                    DEFAULT_CAM.target.z + cam.radius * Math.cos(p) * Math.cos(cam.yaw)
+                );
+                camera.lookAt(DEFAULT_CAM.target);
+            }
+
+            function makeRacketQuat(headDir, normalDir) {
+                const yAxis = headDir.clone().normalize();
+                const zAxis = normalDir.clone().normalize();
+                const xAxis = new THREE.Vector3().crossVectors(yAxis, zAxis).normalize();
+                zAxis.crossVectors(xAxis, yAxis).normalize();
+                return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
+            }
+
+            function speedToColor(speedKmh, maxSpeed) {
+                const t = Math.max(0, Math.min(1, speedKmh / Math.max(1, maxSpeed)));
+                const c = new THREE.Color();
+                if (t < 0.33) c.lerpColors(new THREE.Color(0x3b82f6), new THREE.Color(0x22c55e), t / 0.33);
+                else if (t < 0.66) c.lerpColors(new THREE.Color(0x22c55e), new THREE.Color(0xfacc15), (t - 0.33) / 0.33);
+                else c.lerpColors(new THREE.Color(0xfacc15), new THREE.Color(0xef4444), (t - 0.66) / 0.34);
+                return c;
+            }
+
+            function buildDemoFrames(shot, gender, hand) {
+                const frames = [], N = 120;
+                const impactT = shot === 'serve' ? 0.62 : 0.56;
+                const handSign = hand === 'right' ? 1 : -1;
+                const hScale = gender === 'male' ? 1.0 : 0.925;
+                const sScale = gender === 'male' ? 1.0 : 0.88;
+
+                for (let i = 0; i < N; i++) {
+                    const t = i / (N - 1);
+                    let pos, headDir, normalDir, speed;
+                    if (shot === 'serve') {
+                        pos = new THREE.Vector3(-0.35 + 1.15 * Math.pow(t, 1.15), (1.35 + 0.55 * Math.sin(t * Math.PI * 0.9) - 0.35 * Math.pow(t, 2)) * hScale, handSign * (0.28 - 0.32 * t));
+                        const pitchA = THREE.MathUtils.lerp(-0.55, 0.85, t);
+                        headDir = new THREE.Vector3(Math.cos(pitchA), Math.sin(pitchA), -handSign * 0.12).normalize();
+                        normalDir = new THREE.Vector3(1, -0.25, -handSign * 0.05).normalize();
+                        speed = (20 + 108 * Math.exp(-Math.pow((t - impactT) / 0.15, 2))) * sScale;
+                    } else if (shot === 'forehand') {
+                        pos = new THREE.Vector3(-0.75 + 1.55 * t, (0.82 + 0.32 * Math.sin(t * Math.PI)) * hScale, handSign * (0.65 - 0.95 * t));
+                        const yawS = THREE.MathUtils.lerp(0.85, -0.75, t);
+                        headDir = new THREE.Vector3(Math.cos(yawS) * 0.55, 0.82, handSign * Math.sin(yawS) * 0.55).normalize();
+                        normalDir = new THREE.Vector3(1, 0.12, handSign * THREE.MathUtils.lerp(0.35, -0.25, t)).normalize();
+                        speed = (16 + 90 * Math.exp(-Math.pow((t - impactT) / 0.17, 2))) * sScale;
+                    } else {
+                        pos = new THREE.Vector3(-0.75 + 1.55 * t, (0.80 + 0.34 * Math.sin(t * Math.PI)) * hScale, -handSign * (0.68 - 0.98 * t));
+                        const yawS = THREE.MathUtils.lerp(-0.85, 0.75, t);
+                        headDir = new THREE.Vector3(Math.cos(yawS) * 0.55, 0.82, -handSign * Math.sin(yawS) * 0.55).normalize();
+                        normalDir = new THREE.Vector3(1, 0.14, -handSign * THREE.MathUtils.lerp(0.35, -0.25, t)).normalize();
+                        speed = (15 + 82 * Math.exp(-Math.pow((t - impactT) / 0.17, 2))) * sScale;
+                    }
+                    frames.push({ pos, quat: makeRacketQuat(headDir, normalDir), normalDir, speed, timeStr: `${Math.round(t * 100)}%` });
+                }
+                return { frames, impactT };
+            }
+
+            function shotsToFrames(shots, shotType) {
+                const N = Math.max(24, Math.min(180, shots.length * 6));
+                const handSign = state.hand === 'right' ? 1 : -1;
+                const hScale = state.gender === 'male' ? 1.0 : 0.925;
+                let peakIdx = 0, peakSp = -1;
+                shots.forEach((s, i) => { const sp = clampSpeed(s.speed); if (sp > peakSp) { peakSp = sp; peakIdx = i; } });
+
+                const frames = [];
+                for (let i = 0; i < N; i++) {
+                    const u = i / (N - 1);
+                    const sIdx = Math.min(shots.length - 1, Math.floor(u * shots.length));
+                    const s = shots[sIdx];
+                    const speed = clampSpeed(s.speed);
+                    const isServe = (s.type || shotType) === 'SERVE';
+                    const isBack = (s.type || shotType) === 'BACKHAND';
+                    const dirZ = isBack ? -handSign : handSign;
+
+                    const pos = isServe
+                        ? new THREE.Vector3(-0.35 + 1.15 * Math.pow(u, 1.15), (1.35 + 0.55 * Math.sin(u * Math.PI * 0.9) - 0.35 * u * u) * hScale, dirZ * (0.28 - 0.32 * u))
+                        : new THREE.Vector3(-0.75 + 1.55 * u, (0.82 + 0.32 * Math.sin(u * Math.PI)) * hScale, dirZ * (0.65 - 0.95 * u));
+
+                    const yawS = THREE.MathUtils.lerp(isBack ? -0.85 : 0.85, isBack ? 0.75 : -0.75, u);
+                    const headDir = new THREE.Vector3(Math.cos(yawS) * 0.55, 0.82, dirZ * Math.sin(yawS) * 0.55).normalize();
+                    const normalDir = new THREE.Vector3(1, 0.12, dirZ * THREE.MathUtils.lerp(0.35, -0.25, u)).normalize();
+                    frames.push({ pos, quat: makeRacketQuat(headDir, normalDir), normalDir, speed, timeStr: s.timeStr || '--:--:--' });
+                }
+                return { frames, impactT: peakIdx / Math.max(1, shots.length - 1) };
+            }
+
+            function applyPlayerProportions() {
+                if (!torso) return;
+                const isMale = state.gender === 'male';
+                const h = isMale ? 1.0 : 0.925, shoulderHalf = isMale ? 0.24 : 0.20, hipHalf = isMale ? 0.12 : 0.108, xz = isMale ? 1.06 : 0.88;
+                torso.scale.set(xz, h, xz * 0.88); torso.position.set(0, 1.16 * h, 0);
+                pelvis.scale.set(xz, h, isMale ? 1.0 : 0.96); pelvis.position.set(0, 0.88 * h, 0);
+                head.scale.setScalar(isMale ? 1.0 : 0.93); head.position.set(0, 1.62 * h, 0);
+                shoulderLine.geometry.dispose();
+                shoulderLine.geometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 1.40 * h, -shoulderHalf), new THREE.Vector3(0, 1.40 * h, shoulderHalf)]);
+                spineLine.geometry.dispose();
+                spineLine.geometry = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0.86 * h, 0), new THREE.Vector3(0, 1.68 * h, 0)]);
+                rightLeg.scale.set(1, h * 1.02, 1); rightLeg.position.set(0, 0.86 * h, hipHalf);
+                leftLeg.scale.set(1, h * 1.02, 1); leftLeg.position.set(0, 0.86 * h, -hipHalf);
+            }
+
+            function rebuildTrail() {
+                if (!scene) return;
+                if (trailLine) { scene.remove(trailLine); trailLine.geometry.dispose(); trailLine.material.dispose(); trailLine = null; }
+                const positions = [], colors = [];
+                state.frames.forEach(f => {
+                    const tip = tipOffset.clone().applyQuaternion(f.quat).add(f.pos);
+                    positions.push(tip.x, tip.y, tip.z);
+                    const c = speedToColor(f.speed, state.maxSpeed);
+                    colors.push(c.r, c.g, c.b);
+                });
+                const geo = new THREE.BufferGeometry();
+                geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+                geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+                trailLine = new THREE.Line(geo, new THREE.LineBasicMaterial({ vertexColors: true }));
+                scene.add(trailLine);
+            }
+
+            function syncHud() {
+                const shotEl = document.getElementById('hudShot3D');
+                const profEl = document.getElementById('hudProfile3D');
+                const stEl = document.getElementById('status3D');
+                if (shotEl) shotEl.textContent = state.shot === 'serve' ? 'サーブ' : state.shot === 'forehand' ? 'フォアハンド' : 'バックハンド';
+                if (profEl) profEl.textContent = `${state.gender === 'male' ? '男性' : '女性'}・${state.hand === 'right' ? '右打ち' : '左打ち'}`;
+                if (stEl) stEl.textContent = state.sourceLabel;
+                document.querySelectorAll('[data-shot3d]').forEach(b => b.classList.toggle('active', b.dataset.shot3d === state.shot));
+                document.querySelectorAll('[data-gender3d]').forEach(b => b.classList.toggle('active', b.dataset.gender3d === state.gender));
+                document.querySelectorAll('[data-hand3d]').forEach(b => b.classList.toggle('active', b.dataset.hand3d === state.hand));
+            }
+
+            function setDataset({ frames, impactT }, sourceLabel) {
+                state.sourceLabel = sourceLabel; state.frames = frames; state.impactT = impactT;
+                state.maxSpeed = Math.max(1, ...frames.map(f => f.speed));
+                const idx = Math.round(impactT * (frames.length - 1));
+                const imp = frames[idx];
+                state.impactQuat.copy(imp.quat);
+                state.impactPos.copy(faceLocalCenter).applyQuaternion(state.impactQuat).add(imp.pos);
+                state.impactDir.copy(imp.normalDir).normalize();
+                if (state.impactDir.x < 0.35) state.impactDir.set(1, 0, 0).normalize();
+                if (impactArrow) { impactArrow.position.copy(state.impactPos); impactArrow.setDirection(state.impactDir); }
+                if (rippleMesh) { rippleMesh.position.copy(state.impactPos); rippleMesh.quaternion.copy(state.impactQuat); }
+                rebuildTrail(); syncHud(); progress = 0; applyFrame(progress);
+            }
+
+            function applyFrame(p) {
+                if (!state.frames.length || !racket) return;
+                const idx = Math.min(state.frames.length - 1, Math.max(0, Math.round(p * (state.frames.length - 1))));
+                const f = state.frames[idx];
+                racket.position.copy(f.pos); racket.quaternion.copy(f.quat);
+                if (trailLine) trailLine.geometry.setDrawRange(0, idx + 1);
+
+                const dtImpact = p - state.impactT;
+                if (dtImpact >= -0.02 && dtImpact <= 0.30) {
+                    ballMesh.visible = true;
+                    ballMesh.position.copy(state.impactPos).addScaledVector(state.impactDir, Math.max(0, dtImpact) * 4.8);
+                    const pop = dtImpact >= 0 && dtImpact < 0.05 ? 1.25 : 1.0;
+                    ballMesh.scale.set(pop, pop, pop);
+                    impactArrow.visible = true;
+                } else { ballMesh.visible = false; impactArrow.visible = false; }
+
+                const badge = document.getElementById('impactBadge3D');
+                if (dtImpact >= 0 && dtImpact <= 0.22) {
+                    const rp = dtImpact / 0.22;
+                    rippleMesh.visible = true; rippleMesh.scale.set(1 + rp * 4.5, 1 + rp * 4.5, 1); rippleMesh.material.opacity = (1 - rp) * 0.85;
+                    badge?.classList.add('show');
+                } else { rippleMesh.visible = false; badge?.classList.remove('show'); }
+
+                const spEl = document.getElementById('hudSpeed3D');
+                const prEl = document.getElementById('hudProgress3D');
+                const tmEl = document.getElementById('hudTime3D');
+                const slEl = document.getElementById('slider3D');
+                if (spEl) spEl.textContent = f.speed.toFixed(1);
+                if (prEl) prEl.textContent = String(Math.round(p * 100));
+                if (tmEl) tmEl.textContent = f.timeStr || '--:--:--';
+                if (slEl) slEl.value = String(Math.round(p * 1000));
+            }
+
+            function loop(now) {
+                requestAnimationFrame(loop);
+                const dt = Math.min(0.05, (now - lastTime) / 1000);
+                lastTime = now;
+                if (!isActiveTab || !renderer || isSleeping) return;
+                if (isPlaying) {
+                    progress += dt * state.speedFactor * 0.65;
+                    if (progress >= 1) progress = 0;
+                    applyFrame(progress);
+                }
+                renderer.render(scene, camera);
+            }
+
+            function init(container) {
+                mountEl = container;
+                if (initialized) return;
+                if (typeof THREE === 'undefined') { showError('Three.js の読み込みに失敗しました。'); return; }
+                try { renderer = new THREE.WebGLRenderer({ antialias: true }); } catch (e) { showError('WebGL を初期化できませんでした。'); return; }
+
+                scene = new THREE.Scene(); scene.background = new THREE.Color(0x0f172a);
+                const w = Math.max(300, mountEl.clientWidth), h = Math.max(240, mountEl.clientHeight);
+                camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 100);
+                updateCamera();
+
+                renderer.setSize(w, h); renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+                mountEl.appendChild(renderer.domElement);
+
+                scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+                const light = new THREE.DirectionalLight(0xffffff, 1.05); light.position.set(4, 6, 4); scene.add(light);
+                scene.add(new THREE.GridHelper(6, 12, 0x334155, 0x1e293b));
+
+                // 常時表示：地面の〇＋正面(+X)矢印
+                const groundMarker = new THREE.Group();
+                const mMat = new THREE.MeshBasicMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.42, side: THREE.DoubleSide });
+                const ring = new THREE.Mesh(new THREE.RingGeometry(0.35, 0.385, 36), mMat);
+                ring.rotation.x = -Math.PI / 2; ring.position.y = 0.012; groundMarker.add(ring);
+                const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0.38, 0.015, 0), new THREE.Vector3(0.82, 0.015, 0)]),
+                    new THREE.LineBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.55 }));
+                groundMarker.add(line);
+                const shape = new THREE.Shape(); shape.moveTo(0, 0.13); shape.lineTo(-0.085, -0.05); shape.lineTo(0.085, -0.05); shape.closePath();
+                const arrow = new THREE.Mesh(new THREE.ShapeGeometry(shape), mMat);
+                arrow.rotation.x = -Math.PI / 2; arrow.rotation.z = -Math.PI / 2; arrow.position.set(0.88, 0.015, 0); groundMarker.add(arrow);
+                scene.add(groundMarker);
+
+                // 半透明白の人物ガイド（二本足＋つま先）
+                playerGuide = new THREE.Group();
+                const bodyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.75, metalness: 0.05, transparent: true, opacity: 0.34, depthWrite: false });
+                const footMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.8, metalness: 0.05, transparent: true, opacity: 0.40, depthWrite: false });
+                const lineMat = new THREE.LineBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.45 });
+                torso = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.13, 0.56, 16), bodyMat);
+                pelvis = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.34), bodyMat);
+                shoulderLine = new THREE.Line(new THREE.BufferGeometry(), lineMat);
+                head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 16, 14), bodyMat);
+                spineLine = new THREE.Line(new THREE.BufferGeometry(), lineMat);
+                function makeLeg() {
+                    const g = new THREE.Group();
+                    const th = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.055, 0.42, 12), bodyMat); th.position.y = -0.21;
+                    const sh = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.042, 0.42, 12), bodyMat); sh.position.y = -0.63;
+                    const ft = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.065, 0.095), footMat); ft.position.set(0.07, -0.84, 0);
+                    const toe = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -0.84, 0), new THREE.Vector3(0.23, -0.84, 0)]), lineMat);
+                    g.add(th, sh, ft, toe);
+                    return g;
+                }
+                rightLeg = makeLeg(); leftLeg = makeLeg();
+                playerGuide.add(torso, pelvis, shoulderLine, head, spineLine, rightLeg, leftLeg);
+                playerGuide.visible = state.showGuide; scene.add(playerGuide);
+                applyPlayerProportions();
+
+                // ラケット（先端マーカー付き）
+                racket = new THREE.Group();
+                const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.22, 12), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6 })); grip.position.y = 0.11;
+                const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.018, 0.22, 10), new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.4, roughness: 0.3 })); shaft.position.y = 0.33;
+                const frame = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.013, 12, 32), new THREE.MeshStandardMaterial({ color: 0x0ea5e9, metalness: 0.5, roughness: 0.25 }));
+                frame.scale.set(0.88, 1.18, 1.0); frame.position.copy(faceLocalCenter);
+                const tip = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 12), new THREE.MeshBasicMaterial({ color: 0xfacc15 })); tip.position.copy(tipOffset);
+                racket.add(grip, shaft, frame, tip); scene.add(racket);
+
+                ballMesh = new THREE.Mesh(new THREE.SphereGeometry(0.04, 20, 20), new THREE.MeshStandardMaterial({ color: 0xd9f99d, emissive: 0x65a30d, emissiveIntensity: 0.35 }));
+                ballMesh.visible = false; scene.add(ballMesh);
+                rippleMesh = new THREE.Mesh(new THREE.RingGeometry(0.05, 0.075, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide }));
+                rippleMesh.visible = false; scene.add(rippleMesh);
+                impactArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), 1.0, 0xf97316, 0.18, 0.10);
+                impactArrow.visible = false; scene.add(impactArrow);
+
+                let dragging = false, lx = 0, ly = 0, pinchDist = null;
+                renderer.domElement.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
+                window.addEventListener('pointerup', () => { dragging = false; });
+                window.addEventListener('pointermove', (e) => {
+                    if (!dragging) return;
+                    cam.yaw -= (e.clientX - lx) * 0.008; cam.pitch += (e.clientY - ly) * 0.008;
+                    lx = e.clientX; ly = e.clientY; updateCamera();
+                });
+                renderer.domElement.addEventListener('wheel', (e) => {
+                    e.preventDefault(); cam.radius = Math.max(1.5, Math.min(10, cam.radius + e.deltaY * 0.003)); updateCamera();
+                }, { passive: false });
+                renderer.domElement.addEventListener('touchmove', (e) => {
+                    if (e.touches.length === 2) {
+                        const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+                        if (pinchDist !== null) { cam.radius = Math.max(1.5, Math.min(10, cam.radius * (pinchDist / d))); updateCamera(); }
+                        pinchDist = d;
+                    }
+                }, { passive: true });
+                renderer.domElement.addEventListener('touchend', () => { pinchDist = null; });
+
+                initialized = true;
+                setDataset(buildDemoFrames(state.shot, state.gender, state.hand), 'デモ軌道');
+                requestAnimationFrame(loop);
+            }
+
+            return {
+                setActive(active) {
+                    isActiveTab = active;
+                    if (active) { init(document.getElementById('swing3dMount')); this.resize(); }
+                },
+                resize() {
+                    if (!renderer || !mountEl) return;
+                    const w = Math.max(300, mountEl.clientWidth), h = Math.max(240, mountEl.clientHeight);
+                    camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h);
+                },
+                loadDemoShot(shot) { state.shot = shot; setDataset(buildDemoFrames(shot, state.gender, state.hand), 'デモ軌道'); },
+                loadShotsArray(shots, label) {
+                    if (!Array.isArray(shots) || shots.length === 0) {
+                        setDataset(buildDemoFrames(state.shot, state.gender, state.hand), 'デモ軌道（データなし）');
+                        return;
+                    }
+                    const last = shots[shots.length - 1];
+                    if (last.type === 'SERVE') state.shot = 'serve';
+                    else if (last.type === 'BACKHAND') state.shot = 'backhand';
+                    else state.shot = 'forehand';
+                    setDataset(shotsToFrames(shots, last.type), label || `実測スイング（${shots.length}打）`);
+                },
+                setLoadedGroups(groups, fileName) {
+                    state.loadedSwingGroups = groups;
+                    const sel = document.getElementById('swingSelect3D');
+                    if (!sel) return;
+                    sel.innerHTML = '';
+                    groups.forEach((g, idx) => {
+                        const opt = document.createElement('option');
+                        opt.value = String(idx);
+                        opt.textContent = `#${idx + 1} ${g.timeStr} (${g.shots.length}打)`;
+                        sel.appendChild(opt);
+                    });
+                    sel.style.display = groups.length > 0 ? 'inline-block' : 'none';
+                    if (groups.length > 0) this.loadShotsArray(groups[0].shots, `${fileName} #1`);
+                },
+                selectLoadedGroup(idx) {
+                    const g = state.loadedSwingGroups[idx];
+                    if (g) this.loadShotsArray(g.shots, `ログ #${idx + 1}`);
+                },
+                setProfile({ gender, hand }) {
+                    if (gender) state.gender = gender; if (hand) state.hand = hand;
+                    applyPlayerProportions();
+                    setDataset(buildDemoFrames(state.shot, state.gender, state.hand), state.sourceLabel);
+                },
+                toggleGuide() { state.showGuide = !state.showGuide; if (playerGuide) playerGuide.visible = state.showGuide; return state.showGuide; },
+                setPlaying(v) { isPlaying = v; }, getPlaying() { return isPlaying; },
+                setSpeedFactor(v) { state.speedFactor = Number(v) || 0.5; },
+                seek(p) { isPlaying = false; progress = Math.max(0, Math.min(1, p)); applyFrame(progress); },
+                jumpToImpact() { isPlaying = false; progress = state.impactT; applyFrame(progress); },
+                resetView() { cam = { yaw: DEFAULT_CAM.yaw, pitch: DEFAULT_CAM.pitch, radius: DEFAULT_CAM.radius }; updateCamera(); }
+            };
+        })();
+
+        // CSV/JSON ログファイル読込（1行＝1スイング、または複数ショットをグループ化）
+        function parseLogTextToGroups(text, fileName) {
+            const trimmed = text.trim();
+            if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+                const parsed = JSON.parse(trimmed);
+                const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed.shots) ? parsed.shots : []);
+                const norm = arr.map(r => ({
+                    timeStr: r.timeStr || r.time || '--:--:--',
+                    type: String(r.type || 'FOREHAND').toUpperCase(),
+                    speed: Number(r.speed ?? r.speedKmh ?? 0),
+                    spin: Number(r.spin ?? r.spinRpm ?? 0)
+                })).filter(r => Number.isFinite(r.speed));
+                return norm.length ? [{ timeStr: norm[0].timeStr, shots: norm }] : [];
+            }
+
+            const lines = trimmed.split(/\r?\n/).filter(l => l.trim() && !l.startsWith('コート点々ログ'));
+            const rows = [];
+            for (const line of lines) {
+                const cols = line.split(',').map(c => c.replace(/^"|"$/g, '').trim());
+                if (cols[0] === 'No' || !/^\d+$/.test(cols[0])) continue;
+                const speed = Number(cols[3]);
+                if (!Number.isFinite(speed)) continue;
+                rows.push({ timeStr: cols[1] || '--:--:--', type: (cols[2] || 'FOREHAND').toUpperCase(), speed, spin: Number(cols[4]) || 0 });
+            }
+            if (!rows.length) return [];
+            // 10打ごとにグループ化（または全件を1グループ＋個別選択）
+            const groups = [];
+            for (let i = 0; i < rows.length; i += 10) {
+                const chunk = rows.slice(i, i + 10);
+                groups.push({ timeStr: chunk[0].timeStr, shots: chunk });
+            }
+            return groups;
+        }
+
+        document.querySelectorAll('[data-shot3d]').forEach(b => b.addEventListener('click', () => Swing3DController.loadDemoShot(b.dataset.shot3d)));
+        document.querySelectorAll('[data-gender3d]').forEach(b => b.addEventListener('click', () => Swing3DController.setProfile({ gender: b.dataset.gender3d })));
+        document.querySelectorAll('[data-hand3d]').forEach(b => b.addEventListener('click', () => Swing3DController.setProfile({ hand: b.dataset.hand3d })));
+
+        document.getElementById('btnUseLastSwing3D').addEventListener('click', () => {
+            const source = (activeCsvShots && activeCsvShots.length > 0) ? activeCsvShots
+                : (recordedShots.length > 0 ? recordedShots : buildFallbackShotsFromHistory());
+            Swing3DController.loadShotsArray(source, `直近スイング（${source.length}打）`);
+        });
+
+        document.getElementById('logFile3D').addEventListener('change', async (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            try {
+                const groups = parseLogTextToGroups(await file.text(), file.name);
+                if (!groups.length) { alert('有効なスイング行が見つかりませんでした。'); return; }
+                Swing3DController.setLoadedGroups(groups, file.name);
+            } catch (err) { alert('ログファイルの読み込みに失敗しました: ' + err.message); }
+        });
+
+        document.getElementById('swingSelect3D').addEventListener('change', (e) => Swing3DController.selectLoadedGroup(Number(e.target.value)));
+
+        document.getElementById('btnToggleGuide3D').addEventListener('click', (e) => {
+            const on = Swing3DController.toggleGuide();
+            e.currentTarget.textContent = `人物ガイド: ${on ? 'ON' : 'OFF'}`;
+            e.currentTarget.setAttribute('aria-pressed', String(on));
+        });
+
+        document.getElementById('btnPlay3D').addEventListener('click', (e) => {
+            const next = !Swing3DController.getPlaying();
+            Swing3DController.setPlaying(next);
+            e.currentTarget.textContent = next ? '⏸ 一時停止' : '▶ 再生';
+        });
+        document.getElementById('btnJumpImpact3D').addEventListener('click', () => {
+            Swing3DController.jumpToImpact();
+            document.getElementById('btnPlay3D').textContent = '▶ 再生';
+        });
+        document.getElementById('btnReset3D').addEventListener('click', () => Swing3DController.resetView());
+        document.getElementById('speed3D').addEventListener('change', (e) => Swing3DController.setSpeedFactor(e.target.value));
+        document.getElementById('slider3D').addEventListener('input', (e) => {
+            Swing3DController.seek(Number(e.target.value) / 1000);
+            document.getElementById('btnPlay3D').textContent = '▶ 再生';
+        });
+
+        window.addEventListener('resize', () => { if (viewMode === '3d') Swing3DController.resize(); });
 
         if (checkPassword()) {
             registerServiceWorkerSafely();
