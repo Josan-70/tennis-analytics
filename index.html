@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>XIAO Tennis Analytics Pro</title>
+    <title>XIAO Tennis Analytics Pro (v14 patched)</title>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
     <link rel="manifest" href="manifest.json">
@@ -88,7 +88,7 @@
             padding: 6px 10px; font-size: 12px; background: #334155; color: #f8fafc;
         }
         .seg-group button { background: transparent; color: #cbd5e1; }
-        .seg-group button.active { background: #2563eb; color: #fff; }
+        .seg-group button.active, .viewer3d-toolbar button.active { background: #2563eb; color: #fff; }
         .viewer3d-toolbar select, .viewer3d-footer select {
             padding: 6px 8px; font-size: 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc;
         }
@@ -295,6 +295,14 @@
             <div class="viewer3d-toolbar">
                 <button type="button" id="btnServeRec3D" style="background:#16a34a; color:#fff;">● サーブ記録</button>
                 <button type="button" id="btnCompareDemo3D" aria-pressed="false">⚖ デモ比較: OFF</button>
+                <select id="compareTarget3D" title="デモ比較の基準">
+                    <option value="current" selected>比較: 選択中種別</option>
+                    <option value="serve:flat">比較: サーブ(フラット)</option>
+                    <option value="serve:slice">比較: サーブ(スライス)</option>
+                    <option value="serve:topspin">比較: サーブ(トップスピン)</option>
+                    <option value="forehand">比較: フォア</option>
+                    <option value="backhand">比較: バック</option>
+                </select>
                 <button type="button" id="btnPlayAllShots3D">↻ 記録連続再生</button>
 
                 <div class="seg-group" role="group" aria-label="デモ種別">
@@ -356,7 +364,7 @@
                 <input id="slider3D" type="range" min="0" max="1000" value="0" />
                 <span id="status3D" class="viewer3d-status">デモ軌道</span>
             </div>
-            <div class="viewer3d-hint">地面の〇＋矢印＝正面（+X）｜水色点線＝デモ比較ゴースト｜ドラッグ回転・ホイール／ピンチ拡大縮小</div>
+            <div class="viewer3d-hint">地面の〇＋矢印＝正面（+X）｜水色点線＋矢印＝デモ比較ゴースト｜ドラッグ回転・ホイール／ピンチ拡大縮小</div>
         </div>
 
         <!-- 過去ログ一覧 -->
@@ -843,15 +851,22 @@
         function renderHistoryGraph(shots = []) { isHistoryView = true; analyticsChart.data.labels = shots.map(s => s.timeStr); analyticsChart.data.datasets[0].data = shots.map(s => clampSpeed(s.speed)); analyticsChart.data.datasets[1].data = shots.map(s => clampSpin(s.spin)); syncSpeedAxisMax(); analyticsChart.update(); }
         function switchToRealtimeGraph() { isHistoryView = false; chartTitle.textContent = "リアルタイム・スイング解析"; analyticsChart.data.labels = []; analyticsChart.data.datasets.forEach(ds => { ds.data = []; }); analyticsChart.options.scales.ySpeed.max = MAX_SPEED_KMH; analyticsChart.update(); }
 
-        /* ================= 3Dスイング軌道コントローラ (脚階層・反対腕・つま先・デモ比較・連続再生) ================= */
+        /* ================= 3Dスイング軌道コントローラ ================= */
         const Swing3DController = (() => {
-            let scene, camera, renderer, racket, trailLine, demoGhostLine, ballMesh, rippleMesh, impactArrow;
+            let scene, camera, renderer, racket, trailLine, demoGhostLine, demoGhostArrow, ballMesh, rippleMesh, impactArrow;
             let playerGuide, torso, pelvis, shoulderLine, spineLine, head, rightLeg, leftLeg;
             let armsGroup, activeUpperArm, activeForearm, activeElbow, offUpperArm, offForearm, offElbow;
             let mountEl = null, initialized = false, isActiveTab = false, isPlaying = true;
             let progress = 0, lastTime = performance.now();
 
-            const state = { sourceLabel: 'デモ軌道', shot: 'serve', serveType: 'flat', gender: 'male', hand: 'right', showGuide: true, showArms: false, lowStart: true, compareDemo: false, playSequence: false, speedFactor: 0.5, frames: [], impactT: 0.62, impactPos: new THREE.Vector3(), impactDir: new THREE.Vector3(1, 0, 0), impactQuat: new THREE.Quaternion(), maxSpeed: 120, loadedSwingGroups: [], singleShotMode: true, currentShots: [], currentShotIndex: 0, currentBaseLabel: 'デモ軌道' };
+            const state = {
+                sourceLabel: 'デモ軌道', shot: 'serve', serveType: 'flat', compareTarget: 'current',
+                gender: 'male', hand: 'right', showGuide: true, showArms: false, lowStart: true,
+                compareDemo: false, playSequence: false, speedFactor: 0.5,
+                frames: [], impactT: 0.62, impactPos: new THREE.Vector3(), impactDir: new THREE.Vector3(1, 0, 0),
+                impactQuat: new THREE.Quaternion(), maxSpeed: 120, loadedSwingGroups: [],
+                singleShotMode: true, currentShots: [], currentShotIndex: 0, currentBaseLabel: 'デモ軌道'
+            };
             const faceLocalCenter = new THREE.Vector3(0, 0.60, 0), tipOffset = new THREE.Vector3(0, 0.765, 0);
             const DEFAULT_CAM = { yaw: -2.25, pitch: 0.40, radius: 4.2, target: new THREE.Vector3(0.15, 1.12, 0) };
             let cam = { yaw: DEFAULT_CAM.yaw, pitch: DEFAULT_CAM.pitch, radius: DEFAULT_CAM.radius };
@@ -877,8 +892,8 @@
                 const isMale = state.gender === 'male', h = isMale ? 1.0 : 0.925, handSign = state.hand === 'right' ? 1 : -1, backSign = -handSign;
                 let yaw = 0, tiltForward = 0, leanSide = 0, dipY = 0;
                 if (state.shot === 'serve') { const loading = Math.exp(-Math.pow((p - 0.36) / 0.22, 2)), follow = Math.max(0, (p - 0.62) / 0.38); yaw = handSign * (THREE.MathUtils.lerp(-0.45, 0.65, Math.pow(p, 1.15)) - loading * 0.22); tiltForward = THREE.MathUtils.lerp(-0.08, 0.36, Math.pow(p, 1.35)); leanSide = -handSign * (0.14 * loading - 0.10 * follow); dipY = -0.05 * loading; }
-                else if (state.shot === 'forehand') { const s = Math.pow(p, 1.05); yaw = handSign * THREE.MathUtils.lerp(-0.68, 0.72, s); tiltForward = 0.08 + 0.22 * Math.sin(p * Math.PI); leanSide = -handSign * (0.08 * Math.cos(p * Math.PI)); dipY = state.lowStart ? -0.07 * Math.exp(-Math.pow((p - 0.24) / 0.20, 2)) : -0.02 * Math.sin(p * Math.PI); }
-                else { const s = Math.pow(p, 1.05); yaw = backSign * THREE.MathUtils.lerp(-0.72, 0.68, s); tiltForward = 0.10 + 0.24 * Math.sin(p * Math.PI); leanSide = -backSign * (0.08 * Math.cos(p * Math.PI)); dipY = state.lowStart ? -0.07 * Math.exp(-Math.pow((p - 0.24) / 0.20, 2)) : -0.02 * Math.sin(p * Math.PI); }
+                else if (state.shot === 'forehand') { const s = Math.pow(p, 1.05); yaw = -handSign * THREE.MathUtils.lerp(-0.68, 0.72, s); tiltForward = 0.08 + 0.22 * Math.sin(p * Math.PI); leanSide = handSign * (0.08 * Math.cos(p * Math.PI)); dipY = state.lowStart ? -0.07 * Math.exp(-Math.pow((p - 0.24) / 0.20, 2)) : -0.02 * Math.sin(p * Math.PI); }
+                else { const s = Math.pow(p, 1.05); yaw = -backSign * THREE.MathUtils.lerp(-0.72, 0.68, s); tiltForward = 0.10 + 0.24 * Math.sin(p * Math.PI); leanSide = backSign * (0.08 * Math.cos(p * Math.PI)); dipY = state.lowStart ? -0.07 * Math.exp(-Math.pow((p - 0.24) / 0.20, 2)) : -0.02 * Math.sin(p * Math.PI); }
                 const hipHalf = isMale ? 0.12 : 0.108;
                 let rightKneeFlex = 0.18, leftKneeFlex = 0.18, rightAnklePitch = 0, leftAnklePitch = 0, rightFootShift = new THREE.Vector3(), leftFootShift = new THREE.Vector3(), weightShiftX = 0, stanceWidthZ = hipHalf * 1.25;
                 if (state.shot === 'serve') {
@@ -888,7 +903,7 @@
                     rightFootShift = new THREE.Vector3(-0.05 * load + 0.16 * drive, 0, handSign * 0.04); leftFootShift = new THREE.Vector3(0.08 * drive, 0, -handSign * 0.03);
                     rightAnklePitch = -0.14 * load + 0.22 * drive; leftAnklePitch = 0.08 * drive;
                 } else {
-                    const s = Math.pow(p, 1.05), dirSign = state.shot === 'forehand' ? handSign : -handSign;
+                    const s = Math.pow(p, 1.05), dirSign = state.shot === 'forehand' ? -handSign : handSign;
                     weightShiftX = THREE.MathUtils.lerp(-0.10, 0.18, s);
                     const backLoad = Math.exp(-Math.pow((p - 0.22) / 0.22, 2)), frontLoad = Math.exp(-Math.pow((p - 0.62) / 0.24, 2)), isBackRight = dirSign > 0;
                     rightKneeFlex = 0.16 + (isBackRight ? 0.44 * backLoad + 0.10 * frontLoad : 0.16 * backLoad + 0.38 * frontLoad);
@@ -955,21 +970,88 @@
             }
 
             function computeServePose(t, handSign, hScale, serveType) {
-                const isSlice = serveType === 'slice', isTop = serveType === 'topspin', impT = 0.62;
-                let gripX, gripY, gripZ, pitch, yaw;
-                if (t < 0.32) { const e = Math.sin((t / 0.32) * Math.PI * 0.5); gripX = THREE.MathUtils.lerp(-0.12, isTop ? -0.46 : -0.32, e); gripY = THREE.MathUtils.lerp(1.22, isTop ? 1.56 : 1.48, e) * hScale; gripZ = handSign * THREE.MathUtils.lerp(0.18, 0.08, e); pitch = THREE.MathUtils.lerp(-0.25, -1.28, e); yaw = handSign * THREE.MathUtils.lerp(0.45, 0.55, e); }
-                else if (t < impT) { const u = (t - 0.32) / (impT - 0.32); gripX = THREE.MathUtils.lerp(-0.32, 0.24, Math.pow(u, 0.85)); gripY = THREE.MathUtils.lerp(1.48, 1.82, Math.sin(u * Math.PI * 0.5)) * hScale; gripZ = handSign * THREE.MathUtils.lerp(0.08, 0.06, u); pitch = THREE.MathUtils.lerp(-1.28, isTop ? 1.24 : isSlice ? 0.98 : 1.08, Math.pow(u, 2.35)); yaw = handSign * THREE.MathUtils.lerp(0.55, -0.25, Math.pow(u, 1.55)); }
-                else { const u = (t - impT) / (1.0 - impT), e = 1 - Math.pow(1 - u, 1.8); gripX = THREE.MathUtils.lerp(0.24, 0.68, e); gripY = THREE.MathUtils.lerp(1.82, 1.05, Math.pow(u, 1.15)) * hScale; gripZ = handSign * THREE.MathUtils.lerp(0.06, -0.26, e); pitch = THREE.MathUtils.lerp(1.08, 0.05, e); yaw = handSign * THREE.MathUtils.lerp(-0.25, -0.95, e); }
-                return { pos: new THREE.Vector3(gripX, gripY, gripZ), headDir: new THREE.Vector3(Math.cos(pitch) * Math.cos(yaw), Math.sin(pitch), Math.sin(yaw)).normalize(), normalDir: new THREE.Vector3(isSlice ? 0.72 : 0.86, -0.2 * Math.sin(t * Math.PI), Math.sin(t * 2) * 0.5 * handSign).normalize() };
+                const isSlice = serveType === 'slice';
+                const isTop = serveType === 'topspin';
+                const impT = isTop ? 0.65 : isSlice ? 0.60 : 0.62;
+
+                let gripX, gripY, gripZ, pitch, yaw, sideCurve;
+                if (t < 0.34) {
+                    const e = Math.sin((t / 0.34) * Math.PI * 0.5);
+                    gripX = THREE.MathUtils.lerp(-0.10, isTop ? -0.56 : isSlice ? -0.26 : -0.34, e);
+                    gripY = THREE.MathUtils.lerp(1.20, isTop ? 1.38 : isSlice ? 1.56 : 1.52, e) * hScale;
+                    gripZ = handSign * THREE.MathUtils.lerp(0.16, isSlice ? 0.34 : isTop ? -0.04 : 0.08, e);
+                    pitch = THREE.MathUtils.lerp(-0.25, isTop ? -1.48 : isSlice ? -1.05 : -1.25, e);
+                    yaw = handSign * THREE.MathUtils.lerp(0.45, isSlice ? 0.85 : 0.42, e);
+                    sideCurve = 0;
+                } else if (t < impT) {
+                    const u = (t - 0.34) / (impT - 0.34);
+                    const startX = isTop ? -0.56 : isSlice ? -0.26 : -0.34;
+                    const startY = (isTop ? 1.38 : isSlice ? 1.56 : 1.52) * hScale;
+                    const startZ = handSign * (isSlice ? 0.34 : isTop ? -0.04 : 0.08);
+                    const hitX = isTop ? 0.20 : isSlice ? 0.28 : 0.26;
+                    const hitY = (isTop ? 1.94 : isSlice ? 1.76 : 1.84) * hScale;
+                    const hitZ = handSign * (isSlice ? 0.22 : isTop ? -0.10 : 0.04);
+
+                    gripX = THREE.MathUtils.lerp(startX, hitX, Math.pow(u, 0.85));
+                    gripY = THREE.MathUtils.lerp(startY, hitY, isTop ? Math.pow(u, 0.62) : Math.sin(u * Math.PI * 0.5));
+                    gripZ = THREE.MathUtils.lerp(startZ, hitZ, u);
+                    pitch = THREE.MathUtils.lerp(isTop ? -1.48 : -1.25, isTop ? 1.42 : isSlice ? 0.86 : 1.08, Math.pow(u, 2.2));
+                    yaw = handSign * THREE.MathUtils.lerp(isSlice ? 0.85 : 0.42, isSlice ? -0.68 : isTop ? -0.10 : -0.28, Math.pow(u, 1.5));
+                    sideCurve = isTop ? Math.sin(u * Math.PI) * 0.14 : 0;
+                } else {
+                    const u = (t - impT) / (1.0 - impT);
+                    const e = 1 - Math.pow(1 - u, 1.8);
+                    const hitX = isTop ? 0.20 : isSlice ? 0.28 : 0.26;
+                    const hitY = (isTop ? 1.94 : isSlice ? 1.76 : 1.84) * hScale;
+                    const hitZ = handSign * (isSlice ? 0.22 : isTop ? -0.10 : 0.04);
+
+                    gripX = THREE.MathUtils.lerp(hitX, isSlice ? 0.62 : 0.74, e);
+                    gripY = THREE.MathUtils.lerp(hitY, isTop ? 1.32 : 0.96, Math.pow(u, 1.1));
+                    gripZ = THREE.MathUtils.lerp(hitZ, handSign * (isSlice ? -0.58 : isTop ? 0.06 : -0.24), e);
+                    pitch = THREE.MathUtils.lerp(isTop ? 1.42 : 1.08, isTop ? 0.48 : -0.12, e);
+                    yaw = handSign * THREE.MathUtils.lerp(-0.28, isSlice ? -1.35 : -0.85, e);
+                    sideCurve = isTop ? (1 - u) * 0.10 : 0;
+                }
+
+                const normalDir = isSlice
+                    ? new THREE.Vector3(0.68, -0.12, handSign * 0.72).normalize()
+                    : isTop
+                        ? new THREE.Vector3(0.84, 0.52, handSign * 0.14).normalize()
+                        : new THREE.Vector3(0.94, -0.05, handSign * 0.22).normalize();
+
+                return {
+                    pos: new THREE.Vector3(gripX, gripY, gripZ + sideCurve * handSign),
+                    headDir: new THREE.Vector3(Math.cos(pitch) * Math.cos(yaw), Math.sin(pitch), Math.sin(yaw)).normalize(),
+                    normalDir
+                };
             }
 
             function buildDemoFrames(shot, gender, hand, serveType = state.serveType) {
-                const frames = [], N = 120, impactT = shot === 'serve' ? 0.62 : 0.56, handSign = hand === 'right' ? 1 : -1, hScale = gender === 'male' ? 1.0 : 0.925, sScale = gender === 'male' ? 1.0 : 0.88;
+                const frames = [], N = 120;
+                const impactT = shot === 'serve' ? (serveType === 'topspin' ? 0.65 : serveType === 'slice' ? 0.60 : 0.62) : 0.56;
+                const handSign = hand === 'right' ? 1 : -1;
+                const hScale = gender === 'male' ? 1.0 : 0.925;
+                const sScale = gender === 'male' ? 1.0 : 0.88;
+                const speedPeak = shot === 'serve' ? (serveType === 'flat' ? 132 : serveType === 'slice' ? 114 : 122) : 106;
+
                 for (let i = 0; i < N; i++) {
                     const t = i / (N - 1);
                     let pos, headDir, normalDir, speed;
-                    if (shot === 'serve') { const pose = computeServePose(t, handSign, hScale, serveType); pos = pose.pos; headDir = pose.headDir; normalDir = pose.normalDir; speed = (18 + 115 * Math.exp(-Math.pow((t - impactT) / 0.13, 2))) * sScale; }
-                    else { const dir = shot === 'forehand' ? handSign : -handSign; pos = new THREE.Vector3(-0.34 + 0.84 * Math.pow(t, 1.08), ((state.lowStart ? 0.52 : 0.82) + Math.pow(t, 1.18) * 0.54) * hScale, dir * (0.44 - 0.66 * Math.pow(t, 1.05))); headDir = new THREE.Vector3(Math.cos(t * 2 - 1), 0.5 + 0.5 * t, dir * Math.sin(t * 2 - 1)).normalize(); normalDir = new THREE.Vector3(0.85, 0.2 * Math.sin(t * Math.PI), dir * 0.4).normalize(); speed = (16 + 90 * Math.exp(-Math.pow((t - impactT) / 0.17, 2))) * sScale; }
+                    if (shot === 'serve') {
+                        const pose = computeServePose(t, handSign, hScale, serveType);
+                        pos = pose.pos; headDir = pose.headDir; normalDir = pose.normalDir;
+                        speed = (18 + speedPeak * Math.exp(-Math.pow((t - impactT) / 0.13, 2))) * sScale;
+                    } else {
+                        const dir = shot === 'forehand' ? -handSign : handSign;
+                        pos = new THREE.Vector3(
+                            -0.34 + 0.84 * Math.pow(t, 1.08),
+                            ((state.lowStart ? 0.52 : 0.82) + Math.pow(t, 1.18) * 0.54) * hScale,
+                            dir * (0.44 - 0.66 * Math.pow(t, 1.05))
+                        );
+                        headDir = new THREE.Vector3(Math.cos(t * 2 - 1), 0.5 + 0.5 * t, dir * Math.sin(t * 2 - 1)).normalize();
+                        normalDir = new THREE.Vector3(0.85, 0.2 * Math.sin(t * Math.PI), -dir * 0.4).normalize();
+                        speed = (16 + (speedPeak - 25) * Math.exp(-Math.pow((t - impactT) / 0.17, 2))) * sScale;
+                    }
                     frames.push({ pos, quat: makeRacketQuat(headDir, normalDir), normalDir, speed, timeStr: `${Math.round(t * 100)}%` });
                 }
                 return { frames, impactT };
@@ -978,23 +1060,38 @@
             function singleShotToFrames(shot, gender, hand) {
                 const N = 120, typeUpper = String(shot?.type || 'FOREHAND').toUpperCase();
                 const shotKey = typeUpper === 'SERVE' ? 'serve' : typeUpper === 'BACKHAND' ? 'backhand' : 'forehand';
-                const impactT = shotKey === 'serve' ? 0.62 : 0.56, peakSpeed = clampSpeed(shot?.speed ?? 80), baseSpeed = Math.max(12, peakSpeed * 0.18), timeStr = shot?.timeStr || '--:--:--';
+                const impactT = shotKey === 'serve' ? (state.serveType === 'topspin' ? 0.65 : state.serveType === 'slice' ? 0.60 : 0.62) : 0.56;
+                const peakSpeed = clampSpeed(shot?.speed ?? 80), baseSpeed = Math.max(12, peakSpeed * 0.18), timeStr = shot?.timeStr || '--:--:--';
                 const base = buildDemoFrames(shotKey, gender, hand, state.serveType);
                 return { frames: base.frames.map((f, i) => ({ ...f, speed: baseSpeed + (peakSpeed - baseSpeed) * Math.exp(-Math.pow((i / (N - 1) - impactT) / 0.16, 2)), timeStr })), impactT, shotKey };
             }
 
             function rebuildTrail() { if (!scene) return; if (trailLine) { scene.remove(trailLine); trailLine.geometry.dispose(); trailLine.material.dispose(); } const pos = [], col = []; state.frames.forEach(f => { const tip = tipOffset.clone().applyQuaternion(f.quat).add(f.pos); pos.push(tip.x, tip.y, tip.z); const c = speedToColor(f.speed, state.maxSpeed); col.push(c.r, c.g, c.b); }); const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); trailLine = new THREE.Line(geo, new THREE.LineBasicMaterial({ vertexColors: true })); scene.add(trailLine); }
+
+            function resolveCompareFrames() {
+                const target = state.compareTarget || 'current';
+                if (target === 'current') return buildDemoFrames(state.shot, state.gender, state.hand, state.serveType);
+                if (target.startsWith('serve:')) return buildDemoFrames('serve', state.gender, state.hand, target.split(':')[1]);
+                return buildDemoFrames(target, state.gender, state.hand, state.serveType);
+            }
+
             function updateDemoGhost() {
                 if (!scene) return;
                 if (demoGhostLine) { scene.remove(demoGhostLine); demoGhostLine.geometry.dispose(); demoGhostLine.material.dispose(); demoGhostLine = null; }
+                if (demoGhostArrow) { scene.remove(demoGhostArrow); demoGhostArrow = null; }
                 if (!state.compareDemo) return;
-                const demo = buildDemoFrames('serve', state.gender, state.hand, state.serveType);
+                const demo = resolveCompareFrames();
                 const pts = demo.frames.map(f => tipOffset.clone().applyQuaternion(f.quat).add(f.pos));
                 const geo = new THREE.BufferGeometry().setFromPoints(pts);
-                demoGhostLine = new THREE.Line(geo, new THREE.LineDashedMaterial({ color: 0x38bdf8, dashSize: 0.08, gapSize: 0.05, transparent: true, opacity: 0.8 }));
+                demoGhostLine = new THREE.Line(geo, new THREE.LineDashedMaterial({ color: 0x38bdf8, dashSize: 0.08, gapSize: 0.05, transparent: true, opacity: 0.85 }));
                 demoGhostLine.computeLineDistances();
                 scene.add(demoGhostLine);
+                const imp = demo.frames[Math.round(demo.impactT * (demo.frames.length - 1))];
+                const impPos = faceLocalCenter.clone().applyQuaternion(imp.quat).add(imp.pos);
+                demoGhostArrow = new THREE.ArrowHelper(imp.normalDir.clone().normalize(), impPos, 0.85, 0x38bdf8);
+                scene.add(demoGhostArrow);
             }
+
             function syncHud() { const stLabel = state.serveType === 'flat' ? 'フラット' : state.serveType === 'slice' ? 'スライス' : 'トップスピン'; document.getElementById('hudShot3D').textContent = state.shot === 'serve' ? `サーブ(${stLabel})` : state.shot === 'forehand' ? 'フォアハンド' : 'バックハンド'; document.getElementById('serveTypeGroup3D').style.display = state.shot === 'serve' ? 'inline-flex' : 'none'; document.getElementById('hudProfile3D').textContent = `${state.gender === 'male' ? '男性' : '女性'}・${state.hand === 'right' ? '右打ち' : '左打ち'}`; document.getElementById('status3D').textContent = state.sourceLabel; document.querySelectorAll('[data-shot3d]').forEach(b => b.classList.toggle('active', b.dataset.shot3d === state.shot)); document.querySelectorAll('[data-servetype3d]').forEach(b => b.classList.toggle('active', b.dataset.servetype3d === state.serveType)); document.querySelectorAll('[data-gender3d]').forEach(b => b.classList.toggle('active', b.dataset.gender3d === state.gender)); document.querySelectorAll('[data-hand3d]').forEach(b => b.classList.toggle('active', b.dataset.hand3d === state.hand)); }
             function setDataset({ frames, impactT }, sourceLabel) { state.sourceLabel = sourceLabel; state.frames = frames; state.impactT = impactT; state.maxSpeed = Math.max(1, ...frames.map(f => f.speed)); const imp = frames[Math.round(impactT * (frames.length - 1))]; state.impactQuat.copy(imp.quat); state.impactPos.copy(faceLocalCenter).applyQuaternion(state.impactQuat).add(imp.pos); state.impactDir.copy(imp.normalDir).normalize(); if (impactArrow) { impactArrow.position.copy(state.impactPos); impactArrow.setDirection(state.impactDir); } if (rippleMesh) { rippleMesh.position.copy(state.impactPos); rippleMesh.quaternion.copy(state.impactQuat); } rebuildTrail(); updateDemoGhost(); syncHud(); progress = 0; applyFrame(progress); }
             function applyFrame(p) { if (!state.frames.length || !racket) return; const idx = Math.min(state.frames.length - 1, Math.max(0, Math.round(p * (state.frames.length - 1)))); const f = state.frames[idx]; const ub = updateUpperBody(p); racket.position.copy(f.pos); racket.quaternion.copy(f.quat); updateArms(f, p, ub); if (trailLine) trailLine.geometry.setDrawRange(0, idx + 1); const dtImpact = p - state.impactT; ballMesh.visible = impactArrow.visible = (dtImpact >= -0.02 && dtImpact <= 0.30); if (ballMesh.visible) ballMesh.position.copy(state.impactPos).addScaledVector(state.impactDir, Math.max(0, dtImpact) * 4.8); const badge = document.getElementById('impactBadge3D'); if (dtImpact >= 0 && dtImpact <= 0.22) { const rp = dtImpact / 0.22; rippleMesh.visible = true; rippleMesh.scale.set(1 + rp * 4.5, 1 + rp * 4.5, 1); rippleMesh.material.opacity = (1 - rp) * 0.85; badge?.classList.add('show'); } else { rippleMesh.visible = false; badge?.classList.remove('show'); } document.getElementById('hudSpeed3D').textContent = f.speed.toFixed(1); document.getElementById('hudProgress3D').textContent = String(Math.round(p * 100)); document.getElementById('hudTime3D').textContent = f.timeStr || '--:--:--'; document.getElementById('slider3D').value = String(Math.round(p * 1000)); }
@@ -1004,12 +1101,16 @@
                 if (isPlaying) {
                     progress += dt * state.speedFactor * 0.65;
                     if (progress >= 1) {
-                        if (state.playSequence && state.currentShots.length > 1) {
+                        if (state.playSequence && state.currentShots.length > 0) {
                             state.currentShotIndex = (state.currentShotIndex + 1) % state.currentShots.length;
-                            document.getElementById('shotIndex3D').value = String(state.currentShotIndex);
+                            const idxSel = document.getElementById('shotIndex3D');
+                            if (idxSel) idxSel.value = String(state.currentShotIndex);
                             const built = singleShotToFrames(state.currentShots[state.currentShotIndex], state.gender, state.hand);
                             state.shot = built.shotKey;
-                            setDataset(built, `${state.currentBaseLabel} [${state.currentShotIndex + 1}/${state.currentShots.length} 連続再生]`);
+                            const suffix = state.currentShots.length > 1
+                                ? `[${state.currentShotIndex + 1}/${state.currentShots.length} 連続再生]`
+                                : `[1/1 再生]`;
+                            setDataset(built, `${state.currentBaseLabel} ${suffix}`);
                         } else {
                             progress = 0;
                         }
@@ -1088,15 +1189,32 @@
                 loadDemoShot(shot) { state.shot = shot; state.currentShots = []; state.currentShotIndex = 0; state.playSequence = false; document.getElementById('shotIndex3D').style.display = 'none'; setDataset(buildDemoFrames(shot, state.gender, state.hand, state.serveType), 'デモ軌道'); },
                 setServeType(serveType) { state.serveType = serveType; if (state.currentShots.length) this.applyCurrentShotsDataset(); else setDataset(buildDemoFrames(state.shot, state.gender, state.hand, state.serveType), state.sourceLabel); },
                 toggleCompareDemo() { state.compareDemo = !state.compareDemo; updateDemoGhost(); return state.compareDemo; },
+                setCompareTarget(target) { state.compareTarget = target || 'current'; updateDemoGhost(); },
                 playRecordedSequence() {
-                    const shots = state.currentShots.length ? state.currentShots : (activeCsvShots.length ? activeCsvShots : buildFallbackShotsFromHistory());
+                    const shots = state.currentShots.length
+                        ? state.currentShots
+                        : (activeCsvShots.length
+                            ? activeCsvShots
+                            : (recordedShots.length ? recordedShots : buildFallbackShotsFromHistory()));
                     if (!shots.length) { alert('再生できる記録がありません。'); return; }
-                    if (!state.currentShots.length) this.loadShotsArray(shots, '記録連続再生');
-                    state.playSequence = true; state.currentShotIndex = 0; isPlaying = true;
-                    document.getElementById('shotIndex3D').value = '0';
+                    if (!initialized) { init(document.getElementById('swing3dMount')); }
+                    if (!state.currentShots.length) {
+                        this.loadShotsArray(shots, '記録連続再生');
+                    }
+                    state.singleShotMode = true;
+                    state.playSequence = true;
+                    state.currentShotIndex = 0;
+                    isPlaying = true;
+                    const idxSel = document.getElementById('shotIndex3D');
+                    if (idxSel) {
+                        idxSel.style.display = 'inline-block';
+                        idxSel.value = '0';
+                    }
                     const built = singleShotToFrames(state.currentShots[0], state.gender, state.hand);
                     state.shot = built.shotKey;
                     setDataset(built, `${state.currentBaseLabel} [1/${state.currentShots.length} 連続再生]`);
+                    const playBtn = document.getElementById('btnPlay3D');
+                    if (playBtn) playBtn.textContent = '⏸ 一時停止';
                 },
                 loadShotsArray(shots, label) {
                     if (!Array.isArray(shots) || !shots.length) return;
@@ -1200,6 +1318,7 @@
 
         document.getElementById('btnServeRec3D')?.addEventListener('click', () => toggleRecordingSession({ open3dReplay: true }));
         document.getElementById('btnCompareDemo3D')?.addEventListener('click', e => { const on = Swing3DController.toggleCompareDemo(); e.currentTarget.textContent = `⚖ デモ比較: ${on ? 'ON' : 'OFF'}`; e.currentTarget.classList.toggle('active', on); });
+        document.getElementById('compareTarget3D')?.addEventListener('change', e => Swing3DController.setCompareTarget(e.target.value));
         document.getElementById('btnPlayAllShots3D')?.addEventListener('click', () => { Swing3DController.playRecordedSequence(); document.getElementById('btnPlay3D').textContent = '⏸ 一時停止'; });
 
         document.querySelectorAll('[data-shot3d]').forEach(b => b.addEventListener('click', () => Swing3DController.loadDemoShot(b.dataset.shot3d)));
