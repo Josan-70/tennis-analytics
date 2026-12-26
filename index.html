@@ -76,6 +76,7 @@
         }
         .court-stats { display: flex; flex-wrap: wrap; justify-content: space-around; gap: 10px; margin-top: 10px; font-size: 13px; color: #334155; }
 
+        /* 3Dビューア（ダーク領域をパネル内に統合） */
         .viewer3d-dark { background: #0f172a; color: #f8fafc; }
         .viewer3d-dark h3 { color: #f8fafc; }
         .viewer3d-toolbar, .viewer3d-footer {
@@ -298,6 +299,11 @@
                     <button type="button" data-shot3d="forehand">フォア</button>
                     <button type="button" data-shot3d="backhand">バック</button>
                 </div>
+                <div class="seg-group" id="serveTypeGroup3D" role="group" aria-label="サーブ種別">
+                    <button type="button" data-servetype3d="flat" class="active">フラット</button>
+                    <button type="button" data-servetype3d="slice">スライス</button>
+                    <button type="button" data-servetype3d="topspin">トップスピン</button>
+                </div>
                 <button type="button" id="btnUseLastSwing3D">直近スイング反映</button>
                 <label class="file-label-btn">
                     📂 ログ読込(CSV/JSON)
@@ -466,7 +472,7 @@
             { nx: 0.52, ny: 0.32, label: 'NET_APPROACH' }
         ];
 
-        let viewMode = 'analytics';
+        let viewMode = 'analytics'; // 'analytics' | 'court' | '3d'
         let courtDots = [];
         let samplePosIdx = 0;
         let courtAnchor = { nx: 0.50, ny: 0.86, mode: 'rally', locked: false };
@@ -930,7 +936,8 @@
 
         function buildCsvString(shots) {
             const fallbackMemo = getActiveMemoText();
-            let csv = "No,実時刻(JST),種別,ヘッドスピード(km/h),スピン量(rpm),推定飛距離(m),ネット上通過高さ(cm),メモ\n";
+            let csv = "No,実時刻(JST),種別,ヘッドスピード(km/h),スピン量(rpm),推定飛距離(m),ネット上通過高さ(cm),メモ
+";
             shots.forEach((s, idx) => {
                 const sp = clampSpeed(s.speed);
                 const rp = Math.round(clampSpin(s.spin));
@@ -938,13 +945,18 @@
                     ? { dist: Number(s.dist) || 0, netCm: Math.round(Number(s.netCm) || 0) }
                     : simulateTrajectory(sp, rp);
                 const memoVal = s.memo !== undefined ? s.memo : fallbackMemo;
-                csv += `${idx + 1},${s.timeStr},${s.type},${sp.toFixed(1)},${rp},${sim.dist.toFixed(1)},${sim.netCm},"${String(memoVal || '').replace(/"/g, '""')}"\n`;
+                csv += `${idx + 1},${s.timeStr},${s.type},${sp.toFixed(1)},${rp},${sim.dist.toFixed(1)},${sim.netCm},"${String(memoVal || '').replace(/"/g, '""')}"
+`;
             });
             if (courtDots.length > 0) {
-                csv += "\nコート点々ログ\nNo,実時刻(JST),位置/種別,X座標(m),Y座標(m),速度(km/h),スピン(rpm),メモ\n";
+                csv += "
+コート点々ログ
+No,実時刻(JST),位置/種別,X座標(m),Y座標(m),速度(km/h),スピン(rpm),メモ
+";
                 courtDots.forEach((d, i) => {
                     const memoVal = d.memo !== undefined ? d.memo : fallbackMemo;
-                    csv += `${i + 1},${d.timeStr},${d.source},${d.xM},${d.yM},${d.speed},${d.spin},"${String(memoVal || '').replace(/"/g, '""')}"\n`;
+                    csv += `${i + 1},${d.timeStr},${d.source},${d.xM},${d.yM},${d.speed},${d.spin},"${String(memoVal || '').replace(/"/g, '""')}"
+`;
                 });
             }
             return csv;
@@ -958,7 +970,7 @@
 
         exportBtn.addEventListener('click', () => {
             if ((!activeCsvShots || activeCsvShots.length === 0) && courtDots.length === 0) return;
-            const blob = new Blob(["\uFEFF" + buildCsvString(activeCsvShots || [])], { type: 'text/csv;charset=utf-8;' });
+            const blob = new Blob(["﻿" + buildCsvString(activeCsvShots || [])], { type: 'text/csv;charset=utf-8;' });
             const url = URL.createObjectURL(blob);
             const link = document.createElement("a");
             link.href = url; link.download = getCsvFilename(activeCsvShots || []);
@@ -971,7 +983,7 @@
             const csvText = buildCsvString(activeCsvShots || []);
             const fileName = getCsvFilename(activeCsvShots || []);
             try {
-                const file = new File(["\uFEFF" + csvText], fileName, { type: 'text/csv' });
+                const file = new File(["﻿" + csvText], fileName, { type: 'text/csv' });
                 if (navigator.canShare && navigator.canShare({ files: [file] })) {
                     await navigator.share({ title: fileName, text: `XIAO Tennis ログ (${(activeCsvShots || []).length}打 / ${courtDots.length}点)`, files: [file] });
                     return;
@@ -1092,9 +1104,6 @@
                     chartTitle.textContent = `過去ログ（${log.dateStr} ${log.startTime}〜${log.endTime} / 全${log.count}打・平均表示）`;
                     renderHistoryGraph(activeCsvShots);
                     drawCourt();
-                    if (typeof Swing3DController !== 'undefined' && activeCsvShots.length) {
-                        Swing3DController.loadShotsArray(activeCsvShots, `${log.dateStr} ${log.startTime}`);
-                    }
                 });
 
                 const editMemoBtn = document.createElement('button');
@@ -1346,6 +1355,7 @@
             const state = {
                 sourceLabel: 'デモ軌道',
                 shot: 'serve',
+                serveType: 'flat',
                 gender: 'male',
                 hand: 'right',
                 showGuide: false,
@@ -1401,6 +1411,50 @@
                 return c;
             }
 
+            function computeServePose(t, handSign, hScale, serveType = 'flat') {
+                const isSlice = serveType === 'slice';
+                const isTop = serveType === 'topspin';
+
+                const gripX = -0.22 + (isTop ? 0.72 : isSlice ? 0.80 : 0.96) * Math.pow(t, 1.25) - 0.14 * Math.sin(t * Math.PI);
+                const gripY = (1.18 + (isTop ? 0.78 : 0.66) * Math.sin(Math.pow(t, 0.85) * Math.PI * 0.88)
+                    - (isTop ? 0.22 : 0.34) * Math.pow(Math.max(0, t - 0.55) / 0.45, 2)) * hScale;
+                const gripZ = handSign * ((isTop ? 0.22 : isSlice ? 0.10 : 0.14) - (isSlice ? 0.58 : isTop ? 0.26 : 0.44) * Math.pow(t, 1.15));
+
+                const dropPitch = isTop ? -1.42 : isSlice ? -1.18 : -1.25;
+                const impPitch = isTop ? 1.22 : isSlice ? 0.96 : 1.05;
+                const endPitch = isTop ? 0.55 : isSlice ? 0.10 : 0.15;
+
+                let pitch;
+                if (t < 0.38) {
+                    pitch = THREE.MathUtils.lerp(-0.35, dropPitch, Math.sin((t / 0.38) * Math.PI * 0.5));
+                } else if (t < 0.62) {
+                    pitch = THREE.MathUtils.lerp(dropPitch, impPitch, Math.pow((t - 0.38) / 0.24, isTop ? 1.95 : 1.85));
+                } else {
+                    pitch = THREE.MathUtils.lerp(impPitch, endPitch, (t - 0.62) / 0.38);
+                }
+
+                const yawStart = isTop ? 0.55 : isSlice ? 0.20 : 0.35;
+                const yawEnd = isTop ? -0.15 : isSlice ? -0.95 : -0.52;
+                const yaw = THREE.MathUtils.lerp(yawStart, yawEnd, Math.pow(t, 1.1)) * handSign;
+
+                const headDir = new THREE.Vector3(
+                    Math.cos(pitch) * Math.cos(yaw),
+                    Math.sin(pitch),
+                    Math.sin(yaw)
+                ).normalize();
+
+                const pronStart = isSlice ? -0.75 : isTop ? -0.90 : -0.55;
+                const pronEnd = isSlice ? 0.55 : isTop ? 1.55 : 1.30;
+                const pronation = THREE.MathUtils.lerp(pronStart, pronEnd, Math.pow(t, 1.35)) * handSign;
+                const normalDir = new THREE.Vector3(
+                    isSlice ? 0.72 : 0.85 + 0.15 * Math.cos((t - 0.62) * Math.PI),
+                    (isTop ? 0.15 : -0.35) * Math.sin(t * Math.PI),
+                    Math.sin(pronation) * (isSlice ? 0.85 : 0.65)
+                ).normalize();
+
+                return { pos: new THREE.Vector3(gripX, gripY, gripZ), headDir, normalDir };
+            }
+
             function buildDemoFrames(shot, gender, hand) {
                 const frames = [], N = 120;
                 const impactT = shot === 'serve' ? 0.62 : 0.56;
@@ -1412,11 +1466,12 @@
                     const t = i / (N - 1);
                     let pos, headDir, normalDir, speed;
                     if (shot === 'serve') {
-                        pos = new THREE.Vector3(-0.35 + 1.15 * Math.pow(t, 1.15), (1.35 + 0.55 * Math.sin(t * Math.PI * 0.9) - 0.35 * Math.pow(t, 2)) * hScale, handSign * (0.28 - 0.32 * t));
-                        const pitchA = THREE.MathUtils.lerp(-0.55, 0.85, t);
-                        headDir = new THREE.Vector3(Math.cos(pitchA), Math.sin(pitchA), -handSign * 0.12).normalize();
-                        normalDir = new THREE.Vector3(1, -0.25, -handSign * 0.05).normalize();
-                        speed = (20 + 108 * Math.exp(-Math.pow((t - impactT) / 0.15, 2))) * sScale;
+                        const pose = computeServePose(t, handSign, hScale, state.serveType);
+                        pos = pose.pos;
+                        headDir = pose.headDir;
+                        normalDir = pose.normalDir;
+                        const peak = state.serveType === 'flat' ? 124 : state.serveType === 'slice' ? 104 : 96;
+                        speed = (18 + peak * Math.exp(-Math.pow((t - impactT) / 0.13, 2))) * sScale;
                     } else if (shot === 'forehand') {
                         pos = new THREE.Vector3(-0.75 + 1.55 * t, (0.82 + 0.32 * Math.sin(t * Math.PI)) * hScale, handSign * (0.65 - 0.95 * t));
                         const yawS = THREE.MathUtils.lerp(0.85, -0.75, t);
@@ -1451,14 +1506,10 @@
                     const t = i / (N - 1);
                     let pos, headDir, normalDir;
                     if (shotKey === 'serve') {
-                        pos = new THREE.Vector3(
-                            -0.35 + 1.15 * Math.pow(t, 1.15),
-                            (1.35 + 0.55 * Math.sin(t * Math.PI * 0.9) - 0.35 * Math.pow(t, 2)) * hScale,
-                            handSign * (0.28 - 0.32 * t)
-                        );
-                        const pitchA = THREE.MathUtils.lerp(-0.55, 0.85, t);
-                        headDir = new THREE.Vector3(Math.cos(pitchA), Math.sin(pitchA), -handSign * 0.12).normalize();
-                        normalDir = new THREE.Vector3(1, -0.25, -handSign * 0.05).normalize();
+                        const pose = computeServePose(t, handSign, hScale, state.serveType);
+                        pos = pose.pos;
+                        headDir = pose.headDir;
+                        normalDir = pose.normalDir;
                     } else if (shotKey === 'forehand') {
                         pos = new THREE.Vector3(
                             -0.75 + 1.55 * t,
@@ -1550,7 +1601,11 @@
                 const shotEl = document.getElementById('hudShot3D');
                 const profEl = document.getElementById('hudProfile3D');
                 const stEl = document.getElementById('status3D');
-                if (shotEl) shotEl.textContent = state.shot === 'serve' ? 'サーブ' : state.shot === 'forehand' ? 'フォアハンド' : 'バックハンド';
+                const serveTypeLabel = state.serveType === 'flat' ? 'フラット' : state.serveType === 'slice' ? 'スライス' : 'トップスピン';
+                if (shotEl) shotEl.textContent = state.shot === 'serve' ? `サーブ(${serveTypeLabel})` : state.shot === 'forehand' ? 'フォアハンド' : 'バックハンド';
+                const stGroup = document.getElementById('serveTypeGroup3D');
+                if (stGroup) stGroup.style.display = state.shot === 'serve' ? 'inline-flex' : 'none';
+                document.querySelectorAll('[data-servetype3d]').forEach(b => b.classList.toggle('active', b.dataset.servetype3d === state.serveType));
                 if (profEl) profEl.textContent = `${state.gender === 'male' ? '男性' : '女性'}・${state.hand === 'right' ? '右打ち' : '左打ち'}`;
                 if (stEl) stEl.textContent = state.sourceLabel;
                 document.querySelectorAll('[data-shot3d]').forEach(b => b.classList.toggle('active', b.dataset.shot3d === state.shot));
@@ -1636,6 +1691,7 @@
                 const light = new THREE.DirectionalLight(0xffffff, 1.05); light.position.set(4, 6, 4); scene.add(light);
                 scene.add(new THREE.GridHelper(6, 12, 0x334155, 0x1e293b));
 
+                // 常時表示：地面の〇＋正面(+X)矢印
                 const groundMarker = new THREE.Group();
                 const mMat = new THREE.MeshBasicMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.42, side: THREE.DoubleSide });
                 const ring = new THREE.Mesh(new THREE.RingGeometry(0.35, 0.385, 36), mMat);
@@ -1648,6 +1704,7 @@
                 arrow.rotation.x = -Math.PI / 2; arrow.rotation.z = -Math.PI / 2; arrow.position.set(0.88, 0.015, 0); groundMarker.add(arrow);
                 scene.add(groundMarker);
 
+                // 半透明白の人物ガイド（二本足＋つま先）
                 playerGuide = new THREE.Group();
                 const bodyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.75, metalness: 0.05, transparent: true, opacity: 0.34, depthWrite: false });
                 const footMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.8, metalness: 0.05, transparent: true, opacity: 0.40, depthWrite: false });
@@ -1671,6 +1728,7 @@
                 playerGuide.visible = state.showGuide; scene.add(playerGuide);
                 applyPlayerProportions();
 
+                // ラケット（先端マーカー付き）
                 racket = new THREE.Group();
                 const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 0.22, 12), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6 })); grip.position.y = 0.11;
                 const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.018, 0.22, 10), new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.4, roughness: 0.3 })); shaft.position.y = 0.33;
@@ -1720,6 +1778,17 @@
                     if (!renderer || !mountEl) return;
                     const w = Math.max(300, mountEl.clientWidth), h = Math.max(240, mountEl.clientHeight);
                     camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h);
+                },
+                setServeType(type) {
+                    state.serveType = type || 'flat';
+                    state.shot = 'serve';
+                    state.currentShots = [];
+                    state.currentShotIndex = 0;
+                    state.currentBaseLabel = 'デモ軌道';
+                    const idxSel = document.getElementById('shotIndex3D');
+                    if (idxSel) idxSel.style.display = 'none';
+                    const label = state.serveType === 'flat' ? 'フラット' : state.serveType === 'slice' ? 'スライス' : 'トップスピン';
+                    setDataset(buildDemoFrames('serve', state.gender, state.hand), `デモ軌道(${label})`);
                 },
                 loadDemoShot(shot) {
                     state.shot = shot;
@@ -1858,6 +1927,7 @@
         }
 
         document.querySelectorAll('[data-shot3d]').forEach(b => b.addEventListener('click', () => Swing3DController.loadDemoShot(b.dataset.shot3d)));
+        document.querySelectorAll('[data-servetype3d]').forEach(b => b.addEventListener('click', () => Swing3DController.setServeType(b.dataset.servetype3d)));
         document.querySelectorAll('[data-gender3d]').forEach(b => b.addEventListener('click', () => Swing3DController.setProfile({ gender: b.dataset.gender3d })));
         document.querySelectorAll('[data-hand3d]').forEach(b => b.addEventListener('click', () => Swing3DController.setProfile({ hand: b.dataset.hand3d })));
 
@@ -1908,6 +1978,7 @@
         });
 
         window.addEventListener('resize', () => { if (viewMode === '3d') Swing3DController.resize(); });
+
 
         function parseFullCsvText(text) {
             const lines = String(text || '').split(/\r?\n/);
